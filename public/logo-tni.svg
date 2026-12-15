@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="Logo Tentara Nasional Indonesia">
+  <defs>
+    <linearGradient id="tniGold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFE066"/>
+      <stop offset="50%" stop-color="#EAB308"/>
+      <stop offset="100%" stop-color="#B47B09"/>
+    </linearGradient>
+    <linearGradient id="tniRed" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#DC2626"/>
+      <stop offset="100%" stop-color="#991B1B"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Segilima luar hitam + bingkai emas + latar merah TNI -->
+  <polygon points="120,10 228,88 187,214 53,214 12,88" fill="#111111"/>
+  <polygon points="120,16 221,90 183,209 57,209 19,90" fill="url(#tniGold)"/>
+  <polygon points="120,24 212,92 177,201 63,201 28,92" fill="url(#tniRed)" stroke="#111111" stroke-width="2"/>
+
+  <!-- Lingkaran tali tambang putih melingkar -->
+  <circle cx="120" cy="122" r="71" fill="none" stroke="#111111" stroke-width="8"/>
+  <circle cx="120" cy="122" r="71" fill="none" stroke="#FFFFFF" stroke-width="5.5"/>
+  <circle cx="120" cy="122" r="71" fill="none" stroke="#94A3B8" stroke-width="5.5" stroke-dasharray="4 4"/>
+  <circle cx="120" cy="122" r="67" fill="none" stroke="#111111" stroke-width="1.2"/>
+
+  <!-- Padi (Kiri) -->
+  <g fill="url(#tniGold)" stroke="#713F12" stroke-width="0.7">
+    <path d="M108,166 C82,158 68,136 70,108 C71,92 80,79 92,70" fill="none" stroke="url(#tniGold)" stroke-width="2.6" stroke-linecap="round"/>
+    <ellipse cx="75" cy="144" rx="5.5" ry="2.6" transform="rotate(-35 75 144)"/>
+    <ellipse cx="70" cy="132" rx="5.5" ry="2.6" transform="rotate(-20 70 132)"/>
+    <ellipse cx="68" cy="119" rx="5.5" ry="2.6" transform="rotate(-5 68 119)"/>
+    <ellipse cx="70" cy="106" rx="5.5" ry="2.6" transform="rotate(12 70 106)"/>
+    <ellipse cx="75" cy="94" rx="5.5" ry="2.6" transform="rotate(28 75 94)"/>
+    <ellipse cx="83" cy="83" rx="5.2" ry="2.4" transform="rotate(42 83 83)"/>
+    <ellipse cx="92" cy="74" rx="4.8" ry="2.2" transform="rotate(55 92 74)"/>
+    <ellipse cx="85" cy="147" rx="5.2" ry="2.5" transform="rotate(25 85 147)"/>
+    <ellipse cx="80" cy="134" rx="5.2" ry="2.5" transform="rotate(35 80 134)"/>
+    <ellipse cx="78" cy="121" rx="5.2" ry="2.5" transform="rotate(45 78 121)"/>
+    <ellipse cx="80" cy="108" rx="5.2" ry="2.5" transform="rotate(55 80 108)"/>
+    <ellipse cx="85" cy="96" rx="4.8" ry="2.3" transform="rotate(62 85 96)"/>
+  </g>
+
+  <!-- Kapas (Kanan) -->
+  <g>
+    <path d="M132,166 C158,158 172,136 170,108 C169,92 160,79 148,70" fill="none" stroke="#15803D" stroke-width="2.6" stroke-linecap="round"/>
+    <!-- Daun hijau -->
+    <g fill="#16A34A" stroke="#14532D" stroke-width="0.7">
+      <ellipse cx="164" cy="146" rx="5.5" ry="3" transform="rotate(32 164 146)"/>
+      <ellipse cx="171" cy="133" rx="5.5" ry="3" transform="rotate(15 171 133)"/>
+      <ellipse cx="172" cy="119" rx="5.5" ry="3" transform="rotate(0 172 119)"/>
+      <ellipse cx="170" cy="105" rx="5.5" ry="3" transform="rotate(-15 170 105)"/>
+      <ellipse cx="164" cy="92" rx="5.2" ry="2.8" transform="rotate(-30 164 92)"/>
+      <ellipse cx="155" cy="80" rx="5" ry="2.6" transform="rotate(-42 155 80)"/>
+    </g>
+    <!-- Bunga kapas putih -->
+    <g fill="#FFFFFF" stroke="#14532D" stroke-width="0.9">
+      <circle cx="156" cy="144" r="4.3"/>
+      <circle cx="161" cy="131" r="4.5"/>
+      <circle cx="162" cy="117" r="4.5"/>
+      <circle cx="160" cy="103" r="4.4"/>
+      <circle cx="154" cy="90" r="4.1"/>
+      <circle cx="146" cy="79" r="3.8"/>
+    </g>
+  </g>
+
+  <!-- Bintang Emas di Atas -->
+  <polygon points="120,62 123.5,72 134,72 125.5,78.5 128.5,88.5 120,82.5 111.5,88.5 114.5,78.5 106,72 116.5,72" fill="url(#tniGold)" stroke="#713F12" stroke-width="1"/>
+
+  <!-- Jangkar Emas (TNI AL) -->
+  <g fill="url(#tniGold)" stroke="#713F12" stroke-width="1.2" stroke-linejoin="round">
+    <!-- Ring jangkar -->
+    <circle cx="120" cy="95" r="5" fill="none" stroke="url(#tniGold)" stroke-width="3.2"/>
+    <!-- Batang vertikal -->
+    <rect x="117.2" y="99" width="5.6" height="44" rx="2"/>
+    <!-- Palang atas -->
+    <rect x="106" y="106" width="28" height="4.8" rx="2"/>
+    <!-- Lengan lengkung jangkar -->
+    <path d="M97,132 C100,148 112,154 120,154 C128,154 140,148 143,132 L136,133 C133,143 126,147 120,147 C114,147 107,143 104,133 Z"/>
+    <!-- Mata panah jangkar -->
+    <polygon points="94,134 101,126 105,136"/>
+    <polygon points="146,134 139,126 135,136"/>
+  </g>
+
+  <!-- Sayap Garuda / Burung Emas (TNI AU) melintang di tengah -->
+  <g fill="url(#tniGold)" stroke="#713F12" stroke-width="0.9" stroke-linejoin="round">
+    <path d="M120,120 L85,115 C89,122 97,126 108,127 L115,126 L120,130 L125,126 L132,127 C143,126 151,122 155,115 Z"/>
+    <path d="M114,121 L92,121 C96,125 103,127 112,127 Z" fill="#FDE047"/>
+    <path d="M126,121 L148,121 C144,125 137,127 128,127 Z" fill="#FDE047"/>
+  </g>
+
+  <!-- Pengikat bawah padi & kapas -->
+  <rect x="109" y="160" width="22" height="10" rx="4" fill="url(#tniGold)" stroke="#713F12" stroke-width="1"/>
+  <line x1="114" y1="160" x2="114" y2="170" stroke="#713F12" stroke-width="1"/>
+  <line x1="120" y1="160" x2="120" y2="170" stroke="#713F12" stroke-width="1"/>
+  <line x1="126" y1="160" x2="126" y2="170" stroke="#713F12" stroke-width="1"/>
+
+  <!-- Pita TRI DHARMA EKA KARMA -->
+  <path d="M68,154 Q120,192 172,154 L165,167 Q120,201 75,167 Z" fill="#B91C1C" stroke="#111111" stroke-width="1.3"/>
+  <path id="ribbonCurve" d="M77,164 Q120,193 163,164" fill="none"/>
+  <text font-family="Arial, sans-serif" font-size="8.2" font-weight="bold" fill="#FDE047" letter-spacing="0.4">
+    <textPath href="#ribbonCurve" startOffset="50%" text-anchor="middle">TRI DHARMA EKA KARMA</textPath>
+  </text>
+</svg>

@@ -1,0 +1,10 @@
+{
+  "name": "SI-BABINSA — Absensi & Laporan Kegiatan Babinsa",
+  "short_name": "SI-BABINSA",
+  "description": "Aplikasi Absensi & Laporan Kegiatan Harian Babinsa berbasis Web Mobile-First.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#183326",
+  "theme_color": "#183326",
+  "orientation": "portrait"
+}
