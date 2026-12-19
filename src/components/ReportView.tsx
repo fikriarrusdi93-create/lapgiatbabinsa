@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Printer,
   FileSpreadsheet,
@@ -43,6 +43,23 @@ export default function ReportView({
       : currentProfile.id;
 
   const [targetUserId, setTargetUserId] = useState<string>(defaultTargetId);
+
+  useEffect(() => {
+    if (currentProfile.role !== "admin") {
+      setTargetUserId(currentProfile.id);
+      return;
+    }
+    if (initialBabinsaId) {
+      setTargetUserId(initialBabinsaId);
+      return;
+    }
+    if (
+      babinsaProfiles.length > 0 &&
+      !babinsaProfiles.some((b) => b.id === targetUserId)
+    ) {
+      setTargetUserId(babinsaProfiles[0].id);
+    }
+  }, [currentProfile.role, currentProfile.id, initialBabinsaId, babinsaProfiles, targetUserId]);
   const [month, setMonth] = useState<number>(now.getMonth() + 1);
   const [year, setYear] = useState<number>(now.getFullYear());
   const [sectionView, setSectionView] = useState<

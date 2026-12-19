@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Users,
   CheckCircle2,
@@ -13,12 +13,21 @@ import {
   Eye,
   X,
   UserPlus,
+  UserCheck,
+  Search,
+  RefreshCw,
+  Mail,
+  Phone,
+  ClipboardList,
+  ExternalLink,
+  RotateCcw,
 } from "lucide-react";
 import {
   Activity,
   BULAN_INDONESIA,
   DEFAULT_KODIM,
   DEFAULT_KORAMIL,
+  KATEGORI_LIST,
   Profile,
   VerificationStatus,
   formatRupiahCurrency,
@@ -28,10 +37,17 @@ import {
 import { StatusBadge } from "./BabinsaHomeView";
 import TniLogo from "./TniLogo";
 
+type AccountFilterMode = "account" | "all" | "nominatif";
+type PeriodMode = "all" | "today" | "date" | "month";
+
 interface AdminKoramilViewProps {
   adminProfile: Profile;
   profiles: Profile[];
   activities: Activity[];
+  initialSelectedBabinsaId?: string;
+  onClearInitialBabinsa?: () => void;
+  onRefresh: () => Promise<void>;
+  refreshing?: boolean;
   onVerifyActivity: (
     id: string,
     status: VerificationStatus,
@@ -45,25 +61,89 @@ export default function AdminKoramilView({
   adminProfile,
   profiles,
   activities,
+  initialSelectedBabinsaId,
+  onClearInitialBabinsa,
+  onRefresh,
+  refreshing = false,
   onVerifyActivity,
   onOpenReportForBabinsa,
   onOpenMembers,
 }: AdminKoramilViewProps) {
   const today = getTodayISO();
   const now = new Date();
+  const reportsSectionRef = useRef<HTMLDivElement | null>(null);
+
+  // Filter daftar anggota Babinsa
+  const [accountFilter, setAccountFilter] =
+    useState<AccountFilterMode>("account");
+  const [memberSearch, setMemberSearch] = useState("");
+
+  // Filter daftar laporan harian
+  const [periodMode, setPeriodMode] = useState<PeriodMode>("all");
+  const [selectedDate, setSelectedDate] = useState<string>(today);
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1);
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
-  const [filterBabinsa, setFilterBabinsa] = useState<string>("all");
+  const [filterBabinsa, setFilterBabinsa] = useState<string>(
+    initialSelectedBabinsaId || "all"
+  );
+  const [filterKategori, setFilterKategori] = useState<string>("all");
   const [filterStatus, setFilterStatus] = useState<string>("all");
+  const [reportSearch, setReportSearch] = useState("");
+
+  // Modal & aksi verifikasi
   const [lightboxPhoto, setLightboxPhoto] = useState<string | null>(null);
   const [revisiTarget, setRevisiTarget] = useState<Activity | null>(null);
   const [revisiNote, setRevisiNote] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  // Sinkronisasi jika Admin datang dari tab Data Anggota untuk melihat laporan harian Babinsa tertentu
+  useEffect(() => {
+    if (initialSelectedBabinsaId) {
+      setFilterBabinsa(initialSelectedBabinsaId);
+      setPeriodMode("all");
+      setTimeout(() => {
+        reportsSectionRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }, 100);
+      onClearInitialBabinsa?.();
+    }
+  }, [initialSelectedBabinsaId, onClearInitialBabinsa]);
+
   const babinsaList = useMemo(
     () => profiles.filter((p) => p.role === "babinsa"),
     [profiles]
   );
+
+  const activityUserIds = useMemo(() => {
+    const set = new Set<string>();
+    activities.forEach((a) => set.add(a.user_id));
+    return set;
+  }, [activities]);
+
+  const isAccountMember = useMemo(() => {
+    return (p: Profile) =>
+      p.has_account === true ||
+      p.account_source === "account" ||
+      activityUserIds.has(p.id);
+  }, [activityUserIds]);
+
+  const babinsaWithAccount = useMemo(
+    () => babinsaList.filter((p) => isAccountMember(p)),
+    [babinsaList, isAccountMember]
+  );
+
+  const babinsaNominatifOnly = useMemo(
+    () => babinsaList.filter((p) => !isAccountMember(p)),
+    [babinsaList, isAccountMember]
+  );
+
+  const babinsaIdSet = useMemo(() => {
+    const set = new Set<string>();
+    babinsaList.forEach((p) => set.add(p.id));
+    return set;
+  }, [babinsaList]);
 
   const profileMap = useMemo(() => {
     const map = new Map<string, Profile>();
@@ -71,39 +151,186 @@ export default function AdminKoramilView({
     return map;
   }, [profiles]);
 
-  const monthPrefix = `${selectedYear}-${String(selectedMonth).padStart(2, "0")}`;
+  // Statistik per Babinsa untuk tampilan daftar anggota
+  const statsByBabinsa = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        totalCount: number;
+        todayCount: number;
+        pendingCount: number;
+        totalBiaya: number;
+        lastDate: string | null;
+        todayFirstAct: Activity | null;
+      }
+    >();
 
-  const monthActivities = useMemo(
-    () => activities.filter((a) => a.tanggal.startsWith(monthPrefix)),
-    [activities, monthPrefix]
-  );
+    activities.forEach((act) => {
+      const current = map.get(act.user_id) || {
+        totalCount: 0,
+        todayCount: 0,
+        pendingCount: 0,
+        totalBiaya: 0,
+        lastDate: null,
+        todayFirstAct: null,
+      };
+      current.totalCount += 1;
+      current.totalBiaya += act.total_biaya || 0;
+      if (act.status_verifikasi === "menunggu") {
+        current.pendingCount += 1;
+      }
+      if (!current.lastDate || act.tanggal > current.lastDate) {
+        current.lastDate = act.tanggal;
+      }
+      if (act.tanggal === today) {
+        current.todayCount += 1;
+        if (!current.todayFirstAct) {
+          current.todayFirstAct = act;
+        }
+      }
+      map.set(act.user_id, current);
+    });
 
-  const todayAttendedMap = useMemo(() => {
-    const map = new Map<string, Activity>();
-    activities
-      .filter((a) => a.tanggal === today)
-      .forEach((a) => {
-        if (!map.has(a.user_id)) map.set(a.user_id, a);
-      });
     return map;
   }, [activities, today]);
 
+  const todayAttendedCount = useMemo(() => {
+    const attended = new Set<string>();
+    activities.forEach((a) => {
+      if (a.tanggal === today && babinsaIdSet.has(a.user_id)) {
+        attended.add(a.user_id);
+      }
+    });
+    return attended.size;
+  }, [activities, today, babinsaIdSet]);
+
+  const todayActivitiesCount = useMemo(
+    () => activities.filter((a) => a.tanggal === today).length,
+    [activities, today]
+  );
+
+  const pendingAllCount = useMemo(
+    () => activities.filter((a) => a.status_verifikasi === "menunggu").length,
+    [activities]
+  );
+
+  // Daftar Babinsa setelah filter status akun + pencarian
+  const displayedBabinsaList = useMemo(() => {
+    let base = babinsaList;
+    if (accountFilter === "account") {
+      base = babinsaWithAccount;
+    } else if (accountFilter === "nominatif") {
+      base = babinsaNominatifOnly;
+    }
+
+    const q = memberSearch.trim().toLowerCase();
+    if (!q) return base;
+
+    return base.filter(
+      (b) =>
+        b.nama.toLowerCase().includes(q) ||
+        b.pangkat.toLowerCase().includes(q) ||
+        b.nrp.toLowerCase().includes(q) ||
+        (b.email || "").toLowerCase().includes(q) ||
+        (b.ket || "").toLowerCase().includes(q) ||
+        (b.desa || "").toLowerCase().includes(q) ||
+        (b.kecamatan || "").toLowerCase().includes(q)
+    );
+  }, [
+    babinsaList,
+    babinsaWithAccount,
+    babinsaNominatifOnly,
+    accountFilter,
+    memberSearch,
+  ]);
+
+  const monthPrefix = `${selectedYear}-${String(selectedMonth).padStart(2, "0")}`;
+
+  // Laporan harian sesuai periode + filter Babinsa, kategori, status, dan pencarian
+  const periodActivities = useMemo(() => {
+    if (periodMode === "today") {
+      return activities.filter((a) => a.tanggal === today);
+    }
+    if (periodMode === "date") {
+      return activities.filter((a) => a.tanggal === selectedDate);
+    }
+    if (periodMode === "month") {
+      return activities.filter((a) => a.tanggal.startsWith(monthPrefix));
+    }
+    return activities;
+  }, [activities, periodMode, today, selectedDate, monthPrefix]);
+
   const filteredActivities = useMemo(() => {
-    return monthActivities.filter((a) => {
+    const q = reportSearch.trim().toLowerCase();
+    return periodActivities.filter((a) => {
       if (filterBabinsa !== "all" && a.user_id !== filterBabinsa) return false;
+      if (filterKategori !== "all" && a.kategori !== filterKategori)
+        return false;
       if (filterStatus !== "all" && a.status_verifikasi !== filterStatus)
         return false;
+      if (q) {
+        const owner = profileMap.get(a.user_id);
+        const ownerText = owner
+          ? `${owner.pangkat} ${owner.nama} ${owner.nrp} ${owner.desa} ${owner.ket || ""} ${owner.email}`.toLowerCase()
+          : "";
+        const actText =
+          `${a.uraian} ${a.kategori} ${a.lokasi_teks} ${a.tanggal}`.toLowerCase();
+        if (!actText.includes(q) && !ownerText.includes(q)) return false;
+      }
       return true;
     });
-  }, [monthActivities, filterBabinsa, filterStatus]);
+  }, [
+    periodActivities,
+    filterBabinsa,
+    filterKategori,
+    filterStatus,
+    reportSearch,
+    profileMap,
+  ]);
 
-  const pendingCount = monthActivities.filter(
-    (a) => a.status_verifikasi === "menunggu"
-  ).length;
-  const totalBiayaKoramil = monthActivities.reduce(
-    (sum, a) => sum + (a.total_biaya || 0),
-    0
+  const totalBiayaFiltered = useMemo(
+    () =>
+      filteredActivities.reduce((sum, a) => sum + (a.total_biaya || 0), 0),
+    [filteredActivities]
   );
+
+  const periodSummaryLabel = useMemo(() => {
+    if (periodMode === "today") return `Hari ini (${formatTanggalIndo(today)})`;
+    if (periodMode === "date") return formatTanggalIndo(selectedDate);
+    if (periodMode === "month")
+      return `${BULAN_INDONESIA[selectedMonth - 1]} ${selectedYear}`;
+    return "Semua laporan masuk";
+  }, [periodMode, today, selectedDate, selectedMonth, selectedYear]);
+
+  const selectedBabinsaProfile =
+    filterBabinsa !== "all" ? profileMap.get(filterBabinsa) || null : null;
+
+  const hasActiveReportFilters =
+    periodMode !== "all" ||
+    filterBabinsa !== "all" ||
+    filterKategori !== "all" ||
+    filterStatus !== "all" ||
+    reportSearch.trim() !== "";
+
+  function handleInspectBabinsaReports(babinsaId: string) {
+    setFilterBabinsa(babinsaId);
+    setPeriodMode("all");
+    setFilterKategori("all");
+    setFilterStatus("all");
+    setReportSearch("");
+    reportsSectionRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  }
+
+  function handleResetReportFilters() {
+    setPeriodMode("all");
+    setFilterBabinsa("all");
+    setFilterKategori("all");
+    setFilterStatus("all");
+    setReportSearch("");
+  }
 
   async function handleApprove(act: Activity) {
     setBusyId(act.id);
@@ -126,7 +353,8 @@ export default function AdminKoramilView({
       await onVerifyActivity(
         revisiTarget.id,
         "revisi",
-        revisiNote.trim() || "Mohon lengkapi dokumentasi atau rincian kegiatan."
+        revisiNote.trim() ||
+          "Mohon lengkapi dokumentasi atau rincian kegiatan."
       );
       setRevisiTarget(null);
       setRevisiNote("");
@@ -149,60 +377,90 @@ export default function AdminKoramilView({
               {adminProfile.koramil || DEFAULT_KORAMIL}
             </h2>
             <p className="text-xs text-army-100 mt-0.5">
-              Panel Monitoring &amp; Verifikasi Kegiatan Harian •{" "}
-              {formatTanggalIndo(today)}
+              Panel Admin Koramil • Monitoring Akun Babinsa &amp; Laporan Harian
+              • {formatTanggalIndo(today)}
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onOpenMembers}
-          className="px-4 py-2.5 rounded-xl bg-brass-500 hover:bg-brass-400 text-army-950 font-bold text-xs flex items-center gap-2 shadow self-start sm:self-center transition"
-        >
-          <UserPlus className="w-4 h-4" />
-          Kelola / Upload Anggota
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={() => onRefresh()}
+            className="px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-semibold text-xs flex items-center gap-1.5 border border-white/20 transition disabled:opacity-60"
+            title="Muat ulang daftar akun Babinsa dan laporan harian terbaru"
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`}
+            />
+            {refreshing ? "Memuat..." : "Muat Ulang"}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenMembers}
+            className="px-4 py-2.5 rounded-xl bg-brass-500 hover:bg-brass-400 text-army-950 font-bold text-xs flex items-center gap-2 shadow transition"
+          >
+            <UserPlus className="w-4 h-4" />
+            Kelola / Upload Anggota
+          </button>
+        </div>
       </div>
 
       {/* 4 Metrik Utama */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
           <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Absen Hari Ini</span>
-            <Users className="w-4 h-4 text-army-700" />
+            <span>Babinsa Punya Akun</span>
+            <UserCheck className="w-4 h-4 text-emerald-700" />
           </div>
           <p className="text-2xl font-bold text-slate-900 mt-1">
-            {todayAttendedMap.size}
+            {babinsaWithAccount.length}
             <span className="text-sm font-medium text-slate-400">
               {" "}
               / {babinsaList.length}
             </span>
           </p>
-          <p className="text-[11px] text-slate-500 mt-0.5">Babinsa hadir</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {babinsaNominatifOnly.length > 0
+              ? `${babinsaNominatifOnly.length} belum daftar akun`
+              : "Semua personel aktif"}
+          </p>
         </div>
 
         <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
           <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Menunggu Verifikasi</span>
-            <Clock className="w-4 h-4 text-amber-600" />
+            <span>Absen Hari Ini</span>
+            <Users className="w-4 h-4 text-army-700" />
           </div>
-          <p className="text-2xl font-bold text-amber-700 mt-1">
-            {pendingCount}
+          <p className="text-2xl font-bold text-slate-900 mt-1">
+            {todayAttendedCount}
+            <span className="text-sm font-medium text-slate-400">
+              {" "}
+              / {babinsaWithAccount.length || babinsaList.length}
+            </span>
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            {BULAN_INDONESIA[selectedMonth - 1]} {selectedYear}
+            {todayActivitiesCount} laporan masuk hari ini
           </p>
         </div>
 
         <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
           <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Total Giat Koramil</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <span>Total Laporan Harian</span>
+            <ClipboardList className="w-4 h-4 text-amber-600" />
           </div>
           <p className="text-2xl font-bold text-emerald-700 mt-1">
-            {monthActivities.length}
+            {activities.length}
           </p>
-          <p className="text-[11px] text-slate-500 mt-0.5">Laporan masuk</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {pendingAllCount > 0 ? (
+              <span className="text-amber-700 font-semibold">
+                {pendingAllCount} menunggu verifikasi
+              </span>
+            ) : (
+              "Semua sudah diverifikasi"
+            )}
+          </p>
         </div>
 
         <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
@@ -211,100 +469,253 @@ export default function AdminKoramilView({
             <Wallet className="w-4 h-4 text-brass-600" />
           </div>
           <p className="text-lg sm:text-xl font-bold text-slate-900 mt-1 truncate">
-            {formatRupiahCurrency(totalBiayaKoramil)}
+            {formatRupiahCurrency(totalBiayaFiltered)}
           </p>
-          <p className="text-[11px] text-slate-500 mt-0.5">
-            Rekap seluruh desa
+          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+            {periodSummaryLabel}
           </p>
         </div>
       </div>
 
-      {/* Monitoring Absensi Harian Per Personel Babinsa */}
+      {/* ================================================================= */}
+      {/* BAGIAN 1: DAFTAR ANGGOTA BABINSA YANG TELAH MEMPUNYAI AKUN        */}
+      {/* ================================================================= */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">
-              Status Absensi Babinsa Hari Ini
-            </h3>
-            <p className="text-xs text-slate-500">
-              Pantau kehadiran &amp; buka laporan resmi masing-masing desa
-              binaan.
-            </p>
+        <div className="p-4 border-b border-slate-200 space-y-3">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <UserCheck className="w-4 h-4 text-army-800" />
+                Daftar Anggota Babinsa yang Mempunyai Akun
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Klik <strong>Lihat Laporan Harian</strong> pada salah satu
+                Babinsa untuk langsung memeriksa laporan yang telah diinput.
+              </p>
+            </div>
+
+            <div className="relative md:w-72">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={memberSearch}
+                onChange={(e) => setMemberSearch(e.target.value)}
+                placeholder="Cari Nama, NRP, Email, Desa..."
+                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-army-600 focus:outline-none"
+              />
+            </div>
           </div>
-        </div>
-        <div className="divide-y divide-slate-100">
-          {babinsaList.length === 0 ? (
-            <div className="p-8 text-center space-y-3">
-              <p className="text-sm font-semibold text-slate-700">
-                Belum ada data anggota yang ditambahkan.
-              </p>
-              <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Tambahkan anggota satu per satu atau upload file Excel Nominatif
-                (NO, NAMA, PANGKAT/KORP, NRP, KET) melalui menu{" "}
-                <strong>Data Anggota</strong>.
-              </p>
+
+          {/* Filter Tab Status Akun Babinsa */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setAccountFilter("account")}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 ${
+                accountFilter === "account"
+                  ? "bg-army-800 text-white shadow-sm"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              Sudah Punya Akun ({babinsaWithAccount.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setAccountFilter("all")}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 ${
+                accountFilter === "all"
+                  ? "bg-army-800 text-white shadow-sm"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              Semua Anggota ({babinsaList.length})
+            </button>
+            {babinsaNominatifOnly.length > 0 && (
               <button
                 type="button"
-                onClick={onOpenMembers}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-army-800 hover:bg-army-700 text-white text-xs font-bold transition"
+                onClick={() => setAccountFilter("nominatif")}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                  accountFilter === "nominatif"
+                    ? "bg-army-800 text-white shadow-sm"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
               >
-                <UserPlus className="w-4 h-4" />
-                Tambah / Upload Excel Anggota
+                Belum Daftar Akun ({babinsaNominatifOnly.length})
               </button>
+            )}
+          </div>
+        </div>
+
+        <div className="divide-y divide-slate-100">
+          {displayedBabinsaList.length === 0 ? (
+            <div className="p-8 text-center space-y-3">
+              {babinsaList.length === 0 ? (
+                <>
+                  <p className="text-sm font-semibold text-slate-700">
+                    Belum ada anggota Babinsa yang terdaftar.
+                  </p>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Anggota Babinsa dapat mendaftar akun melalui menu{" "}
+                    <strong>Daftar Personel</strong> di halaman masuk, atau
+                    Admin dapat menambahkan nominatif melalui{" "}
+                    <strong>Data Anggota</strong>.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenMembers}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-army-800 hover:bg-army-700 text-white text-xs font-bold transition"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    Tambah / Upload Excel Anggota
+                  </button>
+                </>
+              ) : accountFilter === "account" &&
+                babinsaWithAccount.length === 0 ? (
+                <>
+                  <p className="text-sm font-semibold text-slate-700">
+                    Belum ada Babinsa yang membuat akun aktif.
+                  </p>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Terdapat <strong>{babinsaNominatifOnly.length}</strong>{" "}
+                    personel di daftar nominatif yang belum mendaftar / masuk ke
+                    akun mereka.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setAccountFilter("all")}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-army-800 hover:bg-army-700 text-white text-xs font-bold transition"
+                  >
+                    <Users className="w-4 h-4" />
+                    Tampilkan Semua Anggota ({babinsaList.length})
+                  </button>
+                </>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  Tidak ada anggota Babinsa yang cocok dengan pencarian &quot;
+                  {memberSearch}&quot;.
+                </p>
+              )}
             </div>
           ) : (
-            babinsaList.map((babinsa) => {
-              const todayAct = todayAttendedMap.get(babinsa.id);
-              const monthCount = monthActivities.filter(
-                (a) => a.user_id === babinsa.id
-              ).length;
-              const monthCost = monthActivities
-                .filter((a) => a.user_id === babinsa.id)
-                .reduce((s, a) => s + (a.total_biaya || 0), 0);
+            displayedBabinsaList.map((babinsa, index) => {
+              const stat = statsByBabinsa.get(babinsa.id);
+              const totalCount = stat?.totalCount || 0;
+              const todayCount = stat?.todayCount || 0;
+              const pendingForBabinsa = stat?.pendingCount || 0;
+              const totalCost = stat?.totalBiaya || 0;
+              const todayAct = stat?.todayFirstAct || null;
+              const lastDate = stat?.lastDate || null;
+              const hasAcc = isAccountMember(babinsa);
+              const isSelected = filterBabinsa === babinsa.id;
 
               return (
                 <div
                   key={babinsa.id}
-                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition"
+                  className={`p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 transition ${
+                    isSelected
+                      ? "bg-army-50/70 ring-1 ring-inset ring-army-300"
+                      : "hover:bg-slate-50/70"
+                  }`}
                 >
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-sm font-bold text-slate-900">
-                        {babinsa.pangkat} {babinsa.nama}
-                      </p>
-                      {todayAct ? (
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                          Hadir • {todayAct.waktu_absen} WIB
-                        </span>
-                      ) : (
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                          Belum Absen
-                        </span>
-                      )}
+                  <div className="min-w-0 flex items-start gap-3">
+                    <div className="w-8 h-8 rounded-xl bg-army-900 text-brass-400 font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                      {index + 1}
                     </div>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      {babinsa.ket || `${babinsa.desa} ${babinsa.kecamatan}`} •
-                      NRP {babinsa.nrp}
-                    </p>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-sm font-bold text-slate-900">
+                          {babinsa.pangkat ? `${babinsa.pangkat} ` : ""}
+                          {babinsa.nama}
+                        </p>
+                        {hasAcc ? (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 inline-flex items-center gap-1">
+                            <UserCheck className="w-3 h-3" />
+                            Punya Akun
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                            Nominatif (Belum Daftar Akun)
+                          </span>
+                        )}
+                        {todayAct ? (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800">
+                            Hadir Hari Ini • {todayAct.waktu_absen} WIB
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
+                            Belum Absen Hari Ini
+                          </span>
+                        )}
+                        {pendingForBabinsa > 0 && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                            {pendingForBabinsa} Menunggu Verifikasi
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 mt-1">
+                        <span>
+                          {babinsa.ket ||
+                            `${babinsa.desa}${babinsa.kecamatan ? `, ${babinsa.kecamatan}` : ""}`}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">
+                          NRP {babinsa.nrp || "-"}
+                        </span>
+                        {babinsa.email && (
+                          <span className="inline-flex items-center gap-1 text-slate-500">
+                            <Mail className="w-3 h-3 text-army-700" />
+                            {babinsa.email}
+                          </span>
+                        )}
+                        {babinsa.no_hp && (
+                          <span className="inline-flex items-center gap-1 text-slate-500">
+                            <Phone className="w-3 h-3 text-army-700" />
+                            {babinsa.no_hp}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-3 self-end sm:self-center">
-                    <div className="text-right">
+                  <div className="flex flex-wrap items-center justify-between lg:justify-end gap-3 pl-11 lg:pl-0 shrink-0">
+                    <div className="text-left lg:text-right">
                       <p className="text-xs font-bold text-slate-800">
-                        {monthCount} Giat
+                        {totalCount} Laporan Harian
+                        {todayCount > 0 ? ` (${todayCount} hari ini)` : ""}
                       </p>
                       <p className="text-[11px] text-slate-500">
-                        {formatRupiahCurrency(monthCost)}
+                        {lastDate
+                          ? `Terakhir: ${formatTanggalIndo(lastDate)}`
+                          : "Belum ada input laporan"}{" "}
+                        • {formatRupiahCurrency(totalCost)}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenReportForBabinsa(babinsa.id)}
-                      className="px-3 py-1.5 rounded-xl bg-army-50 hover:bg-army-100 text-army-800 border border-army-200 text-xs font-semibold flex items-center gap-1.5 transition"
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      Laporan
-                    </button>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleInspectBabinsaReports(babinsa.id)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${
+                          isSelected
+                            ? "bg-army-800 text-white shadow-sm"
+                            : "bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200"
+                        }`}
+                      >
+                        <ClipboardList className="w-3.5 h-3.5" />
+                        Lihat Laporan Harian
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenReportForBabinsa(babinsa.id)}
+                        className="px-3 py-1.5 rounded-xl bg-army-50 hover:bg-army-100 text-army-800 border border-army-200 text-xs font-semibold flex items-center gap-1.5 transition"
+                        title="Buka format cetak & ekspor Laporan Resmi Babinsa"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        Cetak Resmi
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -313,64 +724,229 @@ export default function AdminKoramilView({
         </div>
       </div>
 
-      {/* Filter & Verifikasi Kegiatan */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <h3 className="text-sm font-bold text-slate-900">
-            Verifikasi Laporan Kegiatan ({filteredActivities.length})
-          </h3>
-          <div className="flex flex-wrap gap-2">
-            <select
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(Number(e.target.value))}
-              className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-medium bg-white"
-            >
-              {BULAN_INDONESIA.map((b, i) => (
-                <option key={b} value={i + 1}>
-                  {b}
-                </option>
-              ))}
-            </select>
-            <select
-              value={selectedYear}
-              onChange={(e) => setSelectedYear(Number(e.target.value))}
-              className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-medium bg-white"
-            >
-              {[selectedYear - 1, selectedYear, selectedYear + 1].map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </select>
-            <select
-              value={filterBabinsa}
-              onChange={(e) => setFilterBabinsa(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-medium bg-white"
-            >
-              <option value="all">Semua Babinsa</option>
-              {babinsaList.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.pangkat} {b.nama} ({b.desa})
-                </option>
-              ))}
-            </select>
-            <select
-              value={filterStatus}
-              onChange={(e) => setFilterStatus(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-medium bg-white"
-            >
-              <option value="all">Semua Status</option>
-              <option value="menunggu">Menunggu Verifikasi</option>
-              <option value="disetujui">Disetujui</option>
-              <option value="revisi">Perlu Revisi</option>
-            </select>
+      {/* ================================================================= */}
+      {/* BAGIAN 2: LAPORAN HARIAN BABINSA YANG TELAH DIINPUT               */}
+      {/* ================================================================= */}
+      <div
+        ref={reportsSectionRef}
+        className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3.5 scroll-mt-20"
+      >
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <ClipboardList className="w-4 h-4 text-army-800" />
+              Laporan Harian yang Telah Diinput ({filteredActivities.length})
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Seluruh absensi, dokumentasi, lokasi GPS, dan rincian biaya harian
+              yang diinput oleh Babinsa.
+            </p>
           </div>
+
+          {hasActiveReportFilters && (
+            <button
+              type="button"
+              onClick={handleResetReportFilters}
+              className="self-start md:self-auto px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset Filter
+            </button>
+          )}
         </div>
 
+        {/* Banner jika sedang memfilter 1 Babinsa tertentu */}
+        {selectedBabinsaProfile && (
+          <div className="px-3.5 py-2.5 rounded-xl bg-army-50 border border-army-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="text-army-900">
+              Menampilkan laporan harian milik:{" "}
+              <strong>
+                {selectedBabinsaProfile.pangkat} {selectedBabinsaProfile.nama}
+              </strong>{" "}
+              (NRP {selectedBabinsaProfile.nrp} •{" "}
+              {selectedBabinsaProfile.ket || selectedBabinsaProfile.desa})
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenReportForBabinsa(selectedBabinsaProfile.id)
+                }
+                className="text-army-800 font-semibold hover:underline flex items-center gap-1"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Cetak Laporan Resmi
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterBabinsa("all")}
+                className="px-2 py-0.5 rounded-lg bg-white border border-army-200 text-army-800 hover:bg-army-100 font-semibold flex items-center gap-1"
+              >
+                <X className="w-3 h-3" />
+                Semua Babinsa
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Pilihan Mode Periode Waktu */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPeriodMode("all")}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+              periodMode === "all"
+                ? "bg-army-800 text-white shadow-sm"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+            }`}
+          >
+            Semua Laporan ({activities.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setPeriodMode("today")}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+              periodMode === "today"
+                ? "bg-army-800 text-white shadow-sm"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+            }`}
+          >
+            Hari Ini ({todayActivitiesCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setPeriodMode("date")}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+              periodMode === "date"
+                ? "bg-army-800 text-white shadow-sm"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+            }`}
+          >
+            Pilih Tanggal
+          </button>
+          <button
+            type="button"
+            onClick={() => setPeriodMode("month")}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+              periodMode === "month"
+                ? "bg-army-800 text-white shadow-sm"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+            }`}
+          >
+            Per Bulan
+          </button>
+
+          {periodMode === "date" && (
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-medium bg-white"
+            />
+          )}
+
+          {periodMode === "month" && (
+            <div className="flex items-center gap-2">
+              <select
+                value={selectedMonth}
+                onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-medium bg-white"
+              >
+                {BULAN_INDONESIA.map((b, i) => (
+                  <option key={b} value={i + 1}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(Number(e.target.value))}
+                className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-medium bg-white"
+              >
+                {[selectedYear - 1, selectedYear, selectedYear + 1].map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        {/* Bar Pencarian & Filter Lanjutan */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={reportSearch}
+              onChange={(e) => setReportSearch(e.target.value)}
+              placeholder="Cari kegiatan, lokasi, nama Babinsa..."
+              className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-army-600 focus:outline-none"
+            />
+          </div>
+
+          <select
+            value={filterBabinsa}
+            onChange={(e) => setFilterBabinsa(e.target.value)}
+            className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-medium bg-white"
+          >
+            <option value="all">Semua Babinsa ({babinsaList.length})</option>
+            {babinsaList.map((b) => {
+              const count = statsByBabinsa.get(b.id)?.totalCount || 0;
+              return (
+                <option key={b.id} value={b.id}>
+                  {b.pangkat ? `${b.pangkat} ` : ""}
+                  {b.nama} ({count} laporan)
+                </option>
+              );
+            })}
+          </select>
+
+          <select
+            value={filterKategori}
+            onChange={(e) => setFilterKategori(e.target.value)}
+            className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-medium bg-white"
+          >
+            <option value="all">Semua Kategori</option>
+            {KATEGORI_LIST.map((kat) => (
+              <option key={kat} value={kat}>
+                {kat}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={filterStatus}
+            onChange={(e) => setFilterStatus(e.target.value)}
+            className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-medium bg-white"
+          >
+            <option value="all">Semua Status Verifikasi</option>
+            <option value="menunggu">Menunggu Verifikasi</option>
+            <option value="disetujui">Disetujui</option>
+            <option value="revisi">Perlu Revisi</option>
+          </select>
+        </div>
+
+        {/* Daftar Kartu Laporan Harian */}
         <div className="space-y-3 pt-1">
           {filteredActivities.length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl">
-              Tidak ada laporan kegiatan sesuai filter yang dipilih.
+            <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl space-y-2">
+              <p className="font-semibold text-slate-700">
+                {activities.length === 0
+                  ? "Belum ada laporan harian yang diinput oleh Babinsa."
+                  : "Tidak ada laporan harian sesuai filter yang dipilih."}
+              </p>
+              {hasActiveReportFilters && activities.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleResetReportFilters}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-army-50 text-army-800 font-semibold hover:bg-army-100 transition"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Tampilkan Semua Laporan ({activities.length})
+                </button>
+              )}
             </div>
           ) : (
             filteredActivities.map((act) => {
@@ -400,23 +976,35 @@ export default function AdminKoramilView({
                   )}
 
                   <div className="flex-1 min-w-0">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
-                        <p className="text-xs font-bold text-army-900">
-                          {owner
-                            ? `${owner.pangkat} ${owner.nama} — ${owner.desa}`
-                            : "Personel Babinsa"}
-                        </p>
-                        <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
-                          <span className="flex items-center gap-1">
-                            <Calendar className="w-3 h-3" />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-xs font-bold text-army-900">
+                            {owner
+                              ? `${owner.pangkat ? `${owner.pangkat} ` : ""}${owner.nama}`
+                              : "Personel Babinsa"}
+                          </p>
+                          {owner?.nrp && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                              NRP {owner.nrp}
+                            </span>
+                          )}
+                          {owner && (
+                            <span className="text-[11px] text-slate-500">
+                              — {owner.ket || owner.desa}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 mt-1">
+                          <span className="flex items-center gap-1 font-medium text-slate-700">
+                            <Calendar className="w-3 h-3 text-army-700" />
                             {formatTanggalIndo(act.tanggal)}
                           </span>
                           <span className="flex items-center gap-1">
                             <Clock className="w-3 h-3" />
                             {act.waktu_absen} WIB
                           </span>
-                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold">
+                          <span className="px-2 py-0.5 rounded-full bg-army-50 text-army-800 font-semibold">
                             {act.kategori}
                           </span>
                         </div>
@@ -424,18 +1012,44 @@ export default function AdminKoramilView({
                       <StatusBadge status={act.status_verifikasi} />
                     </div>
 
-                    <p className="text-sm text-slate-900 mt-2">{act.uraian}</p>
+                    <p className="text-sm text-slate-900 mt-2 whitespace-pre-line">
+                      {act.uraian}
+                    </p>
 
-                    {act.lokasi_teks && (
-                      <p className="text-xs text-slate-500 mt-1 flex items-center gap-1">
+                    {(act.lokasi_teks ||
+                      (act.latitude !== null && act.longitude !== null)) && (
+                      <div className="text-xs text-slate-500 mt-1.5 flex flex-wrap items-center gap-1.5">
                         <MapPin className="w-3.5 h-3.5 text-army-600 shrink-0" />
                         <span>
-                          {act.lokasi_teks}
+                          {act.lokasi_teks || "Koordinat GPS"}
                           {act.latitude !== null && act.longitude !== null
                             ? ` (${act.latitude.toFixed(5)}, ${act.longitude.toFixed(5)})`
                             : ""}
                         </span>
-                      </p>
+                        {act.latitude !== null && act.longitude !== null && (
+                          <a
+                            href={`https://www.google.com/maps?q=${act.latitude},${act.longitude}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-0.5 text-army-700 hover:underline font-semibold"
+                          >
+                            Peta
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    )}
+
+                    {act.catatan_admin && (
+                      <div
+                        className={`mt-2 px-3 py-1.5 rounded-lg text-xs ${
+                          act.status_verifikasi === "revisi"
+                            ? "bg-red-50 text-red-700 border border-red-200"
+                            : "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                        }`}
+                      >
+                        <strong>Catatan Koramil:</strong> {act.catatan_admin}
+                      </div>
                     )}
 
                     <div className="mt-2.5 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
@@ -451,6 +1065,17 @@ export default function AdminKoramilView({
                       </div>
 
                       <div className="flex items-center gap-2">
+                        {owner && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenReportForBabinsa(owner.id)}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1 transition"
+                            title="Buka Laporan Resmi Babinsa ini"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            Cetak
+                          </button>
+                        )}
                         {act.status_verifikasi !== "disetujui" && (
                           <button
                             type="button"

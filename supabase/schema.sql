@@ -26,6 +26,9 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default now()
 );
 
+create index if not exists idx_profiles_role on public.profiles (role);
+create index if not exists idx_profiles_nrp on public.profiles (nrp);
+
 -- 2. Tabel Nominatif Anggota Koramil (mendukung Tambah Manual & Upload Excel Nominatif)
 -- Format kolom Excel: NO | NAMA | PANGKAT/KORP | NRP | KET
 create table if not exists public.anggota (
@@ -77,12 +80,15 @@ create index if not exists idx_activities_status on public.activities (status_ve
 
 -- 4. Fungsi & Trigger Updated_At otomatis
 create or replace function public.handle_updated_at()
-returns trigger as $$
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
 begin
   new.updated_at = now();
   return new;
 end;
-$$ language plpgsql;
+$$;
 
 drop trigger if exists set_profiles_updated_at on public.profiles;
 create trigger set_profiles_updated_at
@@ -101,7 +107,11 @@ create trigger set_activities_updated_at
 
 -- 5. Trigger otomatis membuat profil saat user baru mendaftar via Supabase Auth
 create or replace function public.handle_new_user()
-returns trigger as $$
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
 begin
   insert into public.profiles (id, email, role, nama, pangkat, nrp, ket, desa, kecamatan, kodim, koramil, tempat_ttd)
   values (
@@ -117,10 +127,11 @@ begin
     coalesce(new.raw_user_meta_data->>'kodim', 'KOMANDO DISTRIK MILITER 0625/PANGANDARAN'),
     coalesce(new.raw_user_meta_data->>'koramil', 'KOMANDO RAYON MILITER 2502/CIJULANG'),
     coalesce(new.raw_user_meta_data->>'tempat_ttd', 'Cijulang')
-  );
+  )
+  on conflict (id) do nothing;
   return new;
 end;
-$$ language plpgsql security definer;
+$$;
 
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
@@ -129,14 +140,26 @@ create trigger on_auth_user_created
 
 -- 6. Helper cek apakah user saat ini adalah Admin Koramil
 create or replace function public.is_koramil_admin()
-returns boolean as $$
+returns boolean
+language sql
+security definer
+stable
+set search_path = ''
+as $$
   select exists (
     select 1 from public.profiles
-    where id = auth.uid() and role = 'admin'
+    where id = (select auth.uid()) and lower(trim(role)) = 'admin'
   );
-$$ language sql security definer stable;
+$$;
 
--- 7. Row Level Security (RLS)
+revoke execute on function public.is_koramil_admin() from public, anon;
+grant execute on function public.is_koramil_admin() to authenticated;
+
+-- 7. Hak Akses & Row Level Security (RLS)
+grant select, insert, update on public.profiles to authenticated;
+grant select, insert, update, delete on public.anggota to authenticated;
+grant select, insert, update, delete on public.activities to authenticated;
+
 alter table public.profiles enable row level security;
 alter table public.anggota enable row level security;
 alter table public.activities enable row level security;
@@ -144,17 +167,21 @@ alter table public.activities enable row level security;
 drop policy if exists "Profiles selectable by owner or admin" on public.profiles;
 create policy "Profiles selectable by owner or admin"
   on public.profiles for select
-  using (auth.uid() = id or public.is_koramil_admin());
+  to authenticated
+  using ((select auth.uid()) = id or public.is_koramil_admin());
 
 drop policy if exists "Profiles updatable by owner or admin" on public.profiles;
 create policy "Profiles updatable by owner or admin"
   on public.profiles for update
-  using (auth.uid() = id or public.is_koramil_admin());
+  to authenticated
+  using ((select auth.uid()) = id or public.is_koramil_admin())
+  with check ((select auth.uid()) = id or public.is_koramil_admin());
 
 drop policy if exists "Profiles insertable by self" on public.profiles;
 create policy "Profiles insertable by self"
   on public.profiles for insert
-  with check (auth.uid() = id or public.is_koramil_admin());
+  to authenticated
+  with check ((select auth.uid()) = id or public.is_koramil_admin());
 
 drop policy if exists "Anggota readable by authenticated" on public.anggota;
 create policy "Anggota readable by authenticated"
@@ -165,28 +192,34 @@ create policy "Anggota readable by authenticated"
 drop policy if exists "Anggota manageable by admin" on public.anggota;
 create policy "Anggota manageable by admin"
   on public.anggota for all
+  to authenticated
   using (public.is_koramil_admin())
   with check (public.is_koramil_admin());
 
 drop policy if exists "Activities selectable by owner or admin" on public.activities;
 create policy "Activities selectable by owner or admin"
   on public.activities for select
-  using (auth.uid() = user_id or public.is_koramil_admin());
+  to authenticated
+  using ((select auth.uid()) = user_id or public.is_koramil_admin());
 
 drop policy if exists "Activities insertable by owner" on public.activities;
 create policy "Activities insertable by owner"
   on public.activities for insert
-  with check (auth.uid() = user_id or public.is_koramil_admin());
+  to authenticated
+  with check ((select auth.uid()) = user_id or public.is_koramil_admin());
 
 drop policy if exists "Activities updatable by owner or admin" on public.activities;
 create policy "Activities updatable by owner or admin"
   on public.activities for update
-  using (auth.uid() = user_id or public.is_koramil_admin());
+  to authenticated
+  using ((select auth.uid()) = user_id or public.is_koramil_admin())
+  with check ((select auth.uid()) = user_id or public.is_koramil_admin());
 
 drop policy if exists "Activities deletable by owner or admin" on public.activities;
 create policy "Activities deletable by owner or admin"
   on public.activities for delete
-  using (auth.uid() = user_id or public.is_koramil_admin());
+  to authenticated
+  using ((select auth.uid()) = user_id or public.is_koramil_admin());
 
 -- 8. Storage Bucket untuk Foto Dokumentasi Kegiatan
 insert into storage.buckets (id, name, public)
@@ -202,6 +235,13 @@ drop policy if exists "Authenticated upload dokumentasi" on storage.objects;
 create policy "Authenticated upload dokumentasi"
   on storage.objects for insert
   to authenticated
+  with check (bucket_id = 'dokumentasi');
+
+drop policy if exists "Authenticated update dokumentasi" on storage.objects;
+create policy "Authenticated update dokumentasi"
+  on storage.objects for update
+  to authenticated
+  using (bucket_id = 'dokumentasi')
   with check (bucket_id = 'dokumentasi');
 
 drop policy if exists "Owner or admin delete dokumentasi" on storage.objects;

@@ -15,6 +15,8 @@ export const DEFAULT_KODIM = "KOMANDO DISTRIK MILITER 0625/PANGANDARAN";
 export const DEFAULT_KORAMIL = "KOMANDO RAYON MILITER 2502/CIJULANG";
 export const DEFAULT_TEMPAT_TTD = "Cijulang";
 
+export type AccountSource = "account" | "nominatif";
+
 export interface Profile {
   id: string;
   email: string;
@@ -30,6 +32,9 @@ export interface Profile {
   tempat_ttd: string;
   no_hp?: string;
   aktif?: boolean;
+  has_account?: boolean;
+  account_source?: AccountSource;
+  created_at?: string;
 }
 
 export interface MemberInput {

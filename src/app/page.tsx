@@ -16,6 +16,7 @@ import {
   Users,
   PanelLeftClose,
   PanelLeftOpen,
+  AlertCircle,
 } from "lucide-react";
 import {
   Activity,
@@ -46,6 +47,11 @@ export default function AppPage() {
   const [reportBabinsaId, setReportBabinsaId] = useState<string | undefined>(
     undefined
   );
+  const [dailyBabinsaId, setDailyBabinsaId] = useState<string | undefined>(
+    undefined
+  );
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string>("");
   const [toast, setToast] = useState<string>("");
 
   // State Menu Slide (Tampil / Sembunyi pada Desktop & Mobile)
@@ -60,16 +66,28 @@ export default function AppPage() {
   }, []);
 
   const refreshData = useCallback(async (activeProfile: Profile) => {
-    const [profilesList, acts] = await Promise.all([
-      activeProfile.role === "admin"
-        ? repository.listProfiles()
-        : Promise.resolve([activeProfile]),
-      repository.listActivities(
-        activeProfile.role === "admin" ? undefined : activeProfile.id
-      ),
-    ]);
-    setAllProfiles(profilesList);
-    setActivities(acts);
+    setRefreshing(true);
+    setLoadError("");
+    try {
+      const [profilesList, acts] = await Promise.all([
+        activeProfile.role === "admin"
+          ? repository.listProfiles()
+          : Promise.resolve([activeProfile]),
+        repository.listActivities(
+          activeProfile.role === "admin" ? undefined : activeProfile.id
+        ),
+      ]);
+      setAllProfiles(profilesList);
+      setActivities(acts);
+    } catch (err) {
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : "Gagal memuat data anggota dan laporan harian."
+      );
+    } finally {
+      setRefreshing(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -151,6 +169,9 @@ export default function AppPage() {
     setEditingActivity(null);
     setActiveTab(key);
     setMobileDrawerOpen(false);
+    if (profile && profile.role === "admin" && (key === "admin" || key === "members")) {
+      void refreshData(profile);
+    }
   }
 
   if (loading) {
@@ -413,6 +434,22 @@ export default function AppPage() {
             </div>
           )}
 
+          {loadError && (
+            <div className="no-print mb-4 px-4 py-3 rounded-xl bg-red-50 text-red-800 text-xs font-medium border border-red-200 flex items-center justify-between gap-2 shadow-sm">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+                <span>{loadError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshData(profile)}
+                className="px-2.5 py-1 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 font-semibold shrink-0 transition"
+              >
+                Coba Lagi
+              </button>
+            </div>
+          )}
+
           {activeTab === "home" && profile.role === "babinsa" && (
             <BabinsaHomeView
               profile={profile}
@@ -449,6 +486,10 @@ export default function AppPage() {
               adminProfile={profile}
               profiles={allProfiles}
               activities={activities}
+              initialSelectedBabinsaId={dailyBabinsaId}
+              onClearInitialBabinsa={() => setDailyBabinsaId(undefined)}
+              onRefresh={() => refreshData(profile)}
+              refreshing={refreshing}
               onVerifyActivity={handleVerifyActivity}
               onOpenReportForBabinsa={(babinsaId) => {
                 setReportBabinsaId(babinsaId);
@@ -461,10 +502,15 @@ export default function AppPage() {
           {activeTab === "members" && profile.role === "admin" && (
             <MembersView
               profiles={allProfiles}
+              activities={activities}
               onRefresh={() => refreshData(profile)}
               onOpenReportForBabinsa={(babinsaId) => {
                 setReportBabinsaId(babinsaId);
                 setActiveTab("report");
+              }}
+              onViewDailyReports={(babinsaId) => {
+                setDailyBabinsaId(babinsaId);
+                setActiveTab("admin");
               }}
             />
           )}

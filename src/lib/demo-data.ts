@@ -25,6 +25,8 @@ export const DEFAULT_ADMIN_PROFILE: Profile = {
   tempat_ttd: DEFAULT_TEMPAT_TTD,
   no_hp: "",
   aktif: true,
+  has_account: true,
+  account_source: "account",
 };
 
 export const INITIAL_PROFILES: Profile[] = [DEFAULT_ADMIN_PROFILE];

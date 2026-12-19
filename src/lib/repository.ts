@@ -25,6 +25,20 @@ function isBrowser(): boolean {
   return typeof window !== "undefined";
 }
 
+function normalizeLocalProfile(p: Profile): Profile {
+  const hasAccount =
+    typeof p.has_account === "boolean"
+      ? p.has_account
+      : p.role === "admin" || !p.id.startsWith("anggota-");
+  const accountSource =
+    p.account_source || (hasAccount ? "account" : "nominatif");
+  return {
+    ...p,
+    has_account: hasAccount,
+    account_source: accountSource,
+  };
+}
+
 function readLocalProfiles(): Profile[] {
   if (!isBrowser()) return INITIAL_PROFILES;
   try {
@@ -36,7 +50,7 @@ function readLocalProfiles(): Profile[] {
       );
       return INITIAL_PROFILES;
     }
-    const parsed = JSON.parse(raw) as Profile[];
+    const parsed = (JSON.parse(raw) as Profile[]).map(normalizeLocalProfile);
     if (!parsed.some((p) => p.role === "admin")) {
       parsed.unshift(DEFAULT_ADMIN_PROFILE);
       window.localStorage.setItem(LS_PROFILES_KEY, JSON.stringify(parsed));
@@ -165,7 +179,11 @@ export const repository = {
       .single();
 
     if (error || !data) return null;
-    return data as Profile;
+    return {
+      ...(data as Profile),
+      has_account: true,
+      account_source: "account",
+    };
   },
 
   async loginAsAdminLocal(): Promise<Profile> {
@@ -187,18 +205,28 @@ export const repository = {
     const supabase = getSupabaseClient();
     if (!supabase) {
       const profiles = readLocalProfiles();
-      const found = profiles.find(
+      const foundIdx = profiles.findIndex(
         (p) => normalizeNrp(p.nrp) === targetNrp && p.role === "babinsa"
       );
-      if (!found) {
+      if (foundIdx === -1) {
         throw new Error(
           `NRP "${targetNrp}" belum terdaftar di Data Anggota. Minta Admin Koramil menambah anggota atau upload Excel Nominatif terlebih dahulu.`
         );
       }
-      if (isBrowser()) {
-        window.localStorage.setItem(LS_SESSION_USER_KEY, found.id);
+      const found = profiles[foundIdx];
+      if (!found.has_account) {
+        profiles[foundIdx] = {
+          ...found,
+          has_account: true,
+          account_source: "account",
+          created_at: found.created_at || new Date().toISOString(),
+        };
+        writeLocalProfiles(profiles);
       }
-      return found;
+      if (isBrowser()) {
+        window.localStorage.setItem(LS_SESSION_USER_KEY, profiles[foundIdx].id);
+      }
+      return profiles[foundIdx];
     }
 
     // Pada mode Supabase, cek tabel anggota untuk memberi informasi yang jelas
@@ -255,27 +283,77 @@ export const repository = {
         "Profil personel belum tersedia di database. Pastikan skema SQL sudah dijalankan."
       );
     }
-    return profile as Profile;
+    return {
+      ...(profile as Profile),
+      has_account: true,
+      account_source: "account",
+    };
   },
 
   async register(input: RegisterInput): Promise<Profile> {
     const supabase = getSupabaseClient();
     if (!supabase) {
       const profiles = readLocalProfiles();
+      const emailClean = input.email.trim().toLowerCase();
+      const nrpClean = normalizeNrp(input.nrp);
+
+      // Cek apakah ada data nominatif lokal dengan NRP sama untuk digabungkan
+      const existingNrpIdx = nrpClean
+        ? profiles.findIndex(
+            (p) => normalizeNrp(p.nrp) === nrpClean && p.role === input.role
+          )
+        : -1;
+
       if (
         profiles.some(
-          (p) => p.email.toLowerCase() === input.email.trim().toLowerCase()
+          (p, idx) =>
+            idx !== existingNrpIdx && p.email.toLowerCase() === emailClean
         )
       ) {
         throw new Error("Email sudah terdaftar.");
       }
+
+      if (existingNrpIdx >= 0 && profiles[existingNrpIdx].has_account) {
+        throw new Error(
+          `NRP ${nrpClean} sudah memiliki akun aktif. Silakan masuk menggunakan NRP atau Email Anda.`
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      if (existingNrpIdx >= 0) {
+        const upgraded: Profile = {
+          ...profiles[existingNrpIdx],
+          email: input.email.trim(),
+          role: input.role,
+          nama: input.nama.trim(),
+          pangkat: input.pangkat.trim(),
+          nrp: nrpClean,
+          ket: (input.ket || input.desa || profiles[existingNrpIdx].ket || "").trim(),
+          desa: input.desa.trim(),
+          kecamatan: input.kecamatan.trim(),
+          kodim: input.kodim.trim() || DEFAULT_KODIM,
+          koramil: input.koramil.trim() || DEFAULT_KORAMIL,
+          tempat_ttd: input.tempat_ttd.trim() || DEFAULT_TEMPAT_TTD,
+          aktif: true,
+          has_account: true,
+          account_source: "account",
+          created_at: profiles[existingNrpIdx].created_at || nowIso,
+        };
+        profiles[existingNrpIdx] = upgraded;
+        writeLocalProfiles(profiles);
+        if (isBrowser()) {
+          window.localStorage.setItem(LS_SESSION_USER_KEY, upgraded.id);
+        }
+        return upgraded;
+      }
+
       const newProfile: Profile = {
         id: `member-${Date.now()}`,
         email: input.email.trim(),
         role: input.role,
         nama: input.nama.trim(),
         pangkat: input.pangkat.trim(),
-        nrp: normalizeNrp(input.nrp),
+        nrp: nrpClean,
         ket: (input.ket || input.desa || "").trim(),
         desa: input.desa.trim(),
         kecamatan: input.kecamatan.trim(),
@@ -283,6 +361,9 @@ export const repository = {
         koramil: input.koramil.trim() || DEFAULT_KORAMIL,
         tempat_ttd: input.tempat_ttd.trim() || DEFAULT_TEMPAT_TTD,
         aktif: true,
+        has_account: true,
+        account_source: "account",
+        created_at: nowIso,
       };
       profiles.push(newProfile);
       writeLocalProfiles(profiles);
@@ -321,7 +402,13 @@ export const repository = {
       .eq("id", data.user.id)
       .single();
 
-    if (profile) return profile as Profile;
+    if (profile) {
+      return {
+        ...(profile as Profile),
+        has_account: true,
+        account_source: "account",
+      };
+    }
 
     return {
       id: data.user.id,
@@ -337,6 +424,9 @@ export const repository = {
       koramil: input.koramil.trim() || DEFAULT_KORAMIL,
       tempat_ttd: input.tempat_ttd.trim() || DEFAULT_TEMPAT_TTD,
       aktif: true,
+      has_account: true,
+      account_source: "account",
+      created_at: new Date().toISOString(),
     };
   },
 
@@ -357,26 +447,59 @@ export const repository = {
       return readLocalProfiles();
     }
 
-    // Gabungkan data akun profiles + daftar nominatif anggota di Supabase
-    const [{ data: profs }, { data: anggotaList }] = await Promise.all([
+    // Gabungkan data akun profiles (sudah punya akun) + daftar nominatif anggota di Supabase
+    const [
+      { data: profs, error: profsError },
+      { data: anggotaList, error: anggotaError },
+    ] = await Promise.all([
       supabase.from("profiles").select("*").order("nama", { ascending: true }),
       supabase.from("anggota").select("*").order("nama", { ascending: true }),
     ]);
 
-    const result: Profile[] = [...((profs || []) as Profile[])];
+    if (profsError) {
+      throw new Error(
+        `Gagal memuat daftar akun Babinsa: ${profsError.message}`
+      );
+    }
+
+    const anggotaByNrp = new Map<string, Profile>();
+    if (!anggotaError && anggotaList) {
+      (anggotaList as Profile[]).forEach((ang) => {
+        const key = normalizeNrp(ang.nrp);
+        if (key) anggotaByNrp.set(key, ang);
+      });
+    }
+
+    const result: Profile[] = ((profs || []) as Profile[]).map((prof) => {
+      const nrpKey = normalizeNrp(prof.nrp);
+      const matchedAnggota = nrpKey ? anggotaByNrp.get(nrpKey) : undefined;
+      return {
+        ...prof,
+        ket: prof.ket || matchedAnggota?.ket || "",
+        pangkat: prof.pangkat || matchedAnggota?.pangkat || "",
+        no_hp: prof.no_hp || matchedAnggota?.no_hp || "",
+        has_account: true,
+        account_source: "account",
+      };
+    });
+
     const existingNrps = new Set(
       result.map((p) => normalizeNrp(p.nrp)).filter(Boolean)
     );
 
-    ((anggotaList || []) as Profile[]).forEach((ang) => {
-      const nrpKey = normalizeNrp(ang.nrp);
-      if (!nrpKey || !existingNrps.has(nrpKey)) {
-        result.push({
-          ...ang,
-          role: ang.role || "babinsa",
-        });
-      }
-    });
+    if (!anggotaError && anggotaList) {
+      (anggotaList as Profile[]).forEach((ang) => {
+        const nrpKey = normalizeNrp(ang.nrp);
+        if (!nrpKey || !existingNrps.has(nrpKey)) {
+          result.push({
+            ...ang,
+            role: ang.role || "babinsa",
+            has_account: false,
+            account_source: "nominatif",
+          });
+        }
+      });
+    }
 
     return result;
   },
@@ -412,6 +535,9 @@ export const repository = {
         tempat_ttd: DEFAULT_TEMPAT_TTD,
         no_hp: (input.no_hp || "").trim(),
         aktif: true,
+        has_account: false,
+        account_source: "nominatif",
+        created_at: new Date().toISOString(),
       };
       profiles.push(created);
       writeLocalProfiles(profiles);
@@ -443,7 +569,11 @@ export const repository = {
       }
       throw new Error(error.message);
     }
-    return data as Profile;
+    return {
+      ...(data as Profile),
+      has_account: false,
+      account_source: "nominatif",
+    };
   },
 
   async bulkImportMembers(rows: MemberInput[]): Promise<BulkImportResult> {
@@ -490,6 +620,9 @@ export const repository = {
             kecamatan: (row.kecamatan || parsedWilayah.kecamatan).trim(),
             tempat_ttd: DEFAULT_TEMPAT_TTD,
             aktif: true,
+            has_account: false,
+            account_source: "nominatif",
+            created_at: new Date().toISOString(),
           });
           added++;
         }
@@ -550,8 +683,17 @@ export const repository = {
       writeLocalProfiles(profiles);
       return;
     }
-    const { error } = await supabase.from("anggota").delete().eq("id", id);
+    const { data, error } = await supabase
+      .from("anggota")
+      .delete()
+      .eq("id", id)
+      .select("id");
     if (error) throw new Error(error.message);
+    if (!data || data.length === 0) {
+      throw new Error(
+        "Anggota ini sudah memiliki akun terdaftar di sistem. Untuk keamanan, penghapusan akun dilakukan melalui Supabase Auth."
+      );
+    }
   },
 
   async updateProfile(
@@ -568,25 +710,46 @@ export const repository = {
       return profiles[idx];
     }
 
+    // Hapus properti virtual client-only sebelum mengirim ke tabel Supabase
+    const {
+      has_account: _hasAccount,
+      account_source: _accountSource,
+      created_at: _createdAt,
+      ...dbUpdates
+    } = updates;
+    void _hasAccount;
+    void _accountSource;
+    void _createdAt;
+
     // Coba update di tabel profiles dulu, jika tidak ada coba di tabel anggota
     const { data, error } = await supabase
       .from("profiles")
-      .update(updates)
+      .update(dbUpdates)
       .eq("id", id)
       .select("*")
       .maybeSingle();
 
-    if (!error && data) return data as Profile;
+    if (!error && data) {
+      return {
+        ...(data as Profile),
+        has_account: true,
+        account_source: "account",
+      };
+    }
 
     const { data: anggotaData, error: angErr } = await supabase
       .from("anggota")
-      .update(updates)
+      .update(dbUpdates)
       .eq("id", id)
       .select("*")
       .single();
 
     if (angErr) throw new Error(angErr.message);
-    return anggotaData as Profile;
+    return {
+      ...(anggotaData as Profile),
+      has_account: false,
+      account_source: "nominatif",
+    };
   },
 
   async listActivities(userId?: string): Promise<Activity[]> {
