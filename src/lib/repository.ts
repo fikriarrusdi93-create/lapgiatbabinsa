@@ -49,6 +49,14 @@ function normalizePersonName(nama: string): string {
     .toLowerCase();
 }
 
+function normalizeDesaName(desaOrKet: string): string {
+  return (desaOrKet || "")
+    .replace(/^\s*(babinsa\s+)?(ds\.?|desa)\s*/i, "")
+    .replace(/[^a-zA-Z0-9]+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
 function formatDesaLabel(desaInput: string): string {
   const cleaned = (desaInput || "").trim();
   if (!cleaned) return "Wilayah Binaan";
@@ -283,6 +291,7 @@ function mergeAnggotaAndLegacyProfiles(
   const byId = new Map<string, Profile>();
   const byNrpKey = new Map<string, Profile>();
   const byNameKey = new Map<string, Profile>();
+  const byDesaKey = new Map<string, Profile>();
 
   const result: Profile[] = anggotaRows.map((row) => {
     const norm = normalizeProfileRow(row);
@@ -292,6 +301,15 @@ function mergeAnggotaAndLegacyProfiles(
     const nameKey = normalizePersonName(norm.nama);
     if (nameKey.length >= 3 && !byNameKey.has(nameKey)) {
       byNameKey.set(nameKey, norm);
+    }
+    const desaKey = normalizeDesaName(norm.desa || norm.ket || "");
+    if (
+      norm.role === "babinsa" &&
+      desaKey.length >= 4 &&
+      desaKey !== "wilayah binaan" &&
+      !byDesaKey.has(desaKey)
+    ) {
+      byDesaKey.set(desaKey, norm);
     }
     return norm;
   });
@@ -315,9 +333,13 @@ function mergeAnggotaAndLegacyProfiles(
 
     const legacyNrpKey = nrpCompareKey(legacy.nrp);
     const legacyNameKey = normalizePersonName(legacy.nama);
+    const legacyDesaKey = normalizeDesaName(legacy.desa || legacy.ket || "");
     const matchedTarget =
       (legacyNrpKey ? byNrpKey.get(legacyNrpKey) : undefined) ||
-      (legacyNameKey.length >= 3 ? byNameKey.get(legacyNameKey) : undefined);
+      (legacyNameKey.length >= 3 ? byNameKey.get(legacyNameKey) : undefined) ||
+      (legacyDesaKey.length >= 4 && legacyDesaKey !== "wilayah binaan"
+        ? byDesaKey.get(legacyDesaKey)
+        : undefined);
 
     if (matchedTarget) {
       // Simpan legacy.id di legacy_ids agar seluruh laporan lama beberapa hari lalu tetap terbaca
@@ -642,11 +664,30 @@ export const repository = {
     const targetNameKey = normalizePersonName(
       (data as Profile | null)?.nama || matchedSeedForName?.nama || ""
     );
+    const targetDesaKey = normalizeDesaName(
+      (data as Profile | null)?.desa || matchedSeedForName?.desa || ""
+    );
 
     const matchedLegacyList = legacyProfiles.filter((p) => {
       if (nrpCompareKey(p.nrp) === targetNrpKey && targetNrpKey) return true;
       if (targetNameKey.length >= 3) {
-        return normalizePersonName(p.nama) === targetNameKey;
+        const pName = normalizePersonName(p.nama);
+        if (
+          pName === targetNameKey ||
+          (pName.length >= 3 &&
+            (pName.includes(targetNameKey) || targetNameKey.includes(pName)))
+        ) {
+          return true;
+        }
+      }
+      if (
+        targetDesaKey.length >= 4 &&
+        targetDesaKey !== "wilayah binaan" &&
+        p.role === "babinsa"
+      ) {
+        if (normalizeDesaName(p.desa || p.ket || "") === targetDesaKey) {
+          return true;
+        }
       }
       return false;
     });

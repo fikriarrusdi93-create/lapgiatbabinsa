@@ -73,128 +73,10 @@ create index if not exists idx_activities_user_tanggal on public.activities (use
 create index if not exists idx_activities_tanggal on public.activities (tanggal desc);
 create index if not exists idx_activities_status on public.activities (status_verifikasi);
 
--- 3. Migrasi TANPA KEHILANGAN DATA dari tabel public.profiles lama (jika sudah berjalan)
---    - Mencocokkan NRP (mengabaikan spasi/titik/strip) maupun Nama personel
---    - Menjaga agar seluruh laporan yang sudah diunggah beberapa hari lalu di
---      public.activities otomatis terhubung dan langsung tampil s.d. hari ini!
-do $$
-declare
-  rec record;
-  v_clean_nrp text;
-  v_clean_name text;
-  v_existing_anggota_id uuid;
-begin
-  if exists (
-    select 1
-    from information_schema.tables
-    where table_schema = 'public' and table_name = 'profiles'
-  ) then
-    for rec in select * from public.profiles loop
-      v_clean_nrp := regexp_replace(coalesce(rec.nrp, ''), '[^0-9A-Za-z]+', '', 'g');
-      v_clean_name := lower(trim(regexp_replace(
-        regexp_replace(
-          coalesce(rec.nama, ''),
-          '^\s*(kapten\s+inf|letda|lettu|peltu|pelda|serma|serka|sertu|serda|kopka|koptu|kopda|praka|pratu|prada)\s+',
-          '',
-          'i'
-        ),
-        '[^a-zA-Z0-9]+',
-        ' ',
-        'g'
-      )));
-
-      if v_clean_nrp = '' then
-        v_clean_nrp := coalesce(
-          nullif(regexp_replace(split_part(coalesce(rec.email, ''), '@', 1), '[^0-9A-Za-z]+', '', 'g'), ''),
-          'AKUN' || left(replace(rec.id::text, '-', ''), 8)
-        );
-      end if;
-
-      -- 1) Cari berdasarkan NRP bersih
-      select a.id
-      into v_existing_anggota_id
-      from public.anggota a
-      where regexp_replace(coalesce(a.nrp, ''), '[^0-9A-Za-z]+', '', 'g') = v_clean_nrp
-      limit 1;
-
-      -- 2) Jika belum cocok NRP (mis. salah ketik/kosong saat daftar lama), cocokkan berdasarkan Nama bersih
-      if v_existing_anggota_id is null and length(v_clean_name) >= 3 then
-        select a.id
-        into v_existing_anggota_id
-        from public.anggota a
-        where lower(trim(regexp_replace(
-          regexp_replace(
-            coalesce(a.nama, ''),
-            '^\s*(kapten\s+inf|letda|lettu|peltu|pelda|serma|serka|sertu|serda|kopka|koptu|kopda|praka|pratu|prada)\s+',
-            '',
-            'i'
-          ),
-          '[^a-zA-Z0-9]+',
-          ' ',
-          'g'
-        ))) = v_clean_name
-        limit 1;
-      end if;
-
-      if v_existing_anggota_id is not null then
-        -- Sambungkan seluruh laporan lama ke anggota.id yang aktif agar langsung tampil
-        if v_existing_anggota_id <> rec.id then
-          update public.activities
-          set user_id = v_existing_anggota_id
-          where user_id = rec.id;
-
-          update public.activities
-          set verified_by = v_existing_anggota_id
-          where verified_by = rec.id;
-        end if;
-
-        update public.anggota
-        set
-          email = coalesce(nullif(trim(email), ''), coalesce(rec.email, '')),
-          no_hp = coalesce(nullif(trim(no_hp), ''), coalesce(rec.no_hp, '')),
-          has_account = true,
-          last_login_at = coalesce(last_login_at, rec.updated_at, rec.created_at),
-          login_count = greatest(coalesce(login_count, 0), 1)
-        where id = v_existing_anggota_id;
-      else
-        -- Belum ada di anggota: salin dengan MEMPERTAHANKAN id asli agar activities.user_id langsung cocok
-        insert into public.anggota (
-          id, nrp, nama, desa, role, pangkat, ket, email, kodim, koramil,
-          kecamatan, tempat_ttd, no_hp, aktif, has_account, last_login_at, login_count, created_at
-        )
-        values (
-          rec.id,
-          v_clean_nrp,
-          coalesce(nullif(trim(rec.nama), ''), split_part(coalesce(rec.email, 'Personel'), '@', 1)),
-          coalesce(nullif(trim(rec.desa), ''), 'Wilayah Binaan'),
-          case
-            when v_clean_nrp = '21970197771174' or lower(trim(coalesce(rec.role, ''))) = 'admin' then 'admin'
-            else 'babinsa'
-          end,
-          coalesce(rec.pangkat, ''),
-          coalesce(rec.ket, ''),
-          coalesce(rec.email, ''),
-          coalesce(nullif(trim(rec.kodim), ''), 'KOMANDO DISTRIK MILITER 0625/PANGANDARAN'),
-          coalesce(nullif(trim(rec.koramil), ''), 'KOMANDO RAYON MILITER 2502/CIJULANG'),
-          coalesce(nullif(trim(rec.kecamatan), ''), 'Kec. Cijulang'),
-          coalesce(nullif(trim(rec.tempat_ttd), ''), 'Cijulang'),
-          coalesce(rec.no_hp, ''),
-          coalesce(rec.aktif, true),
-          true,
-          coalesce(rec.updated_at, rec.created_at),
-          1,
-          coalesce(rec.created_at, now())
-        )
-        on conflict (id) do nothing;
-      end if;
-    end loop;
-  end if;
-end $$;
-
--- 4. Pendaftaran Otomatis NOMINATIF KORAMIL 2502/CIJULANG (1 Admin + 15 Babinsa)
+-- 3. Pendaftaran Otomatis NOMINATIF KORAMIL 2502/CIJULANG (1 Admin + 15 Babinsa)
+--    Dijalankan SEBELUM migrasi profiles agar seluruh 16 NRP resmi sudah tersedia
+--    sebagai target penyambungan laporan lama dari beberapa hari lalu.
 --    Admin Utama: NRP 21970197771174 — Kapten Inf Dodi Supriadi
---    Catatan: ON CONFLICT (nrp) tetap mempertahankan id, email, no_hp, riwayat login,
---    dan seluruh laporan kegiatan yang sudah pernah diupload.
 insert into public.anggota (
   nrp, nama, pangkat, role, ket, desa, kecamatan, kodim, koramil, tempat_ttd, email, aktif, has_account
 )
@@ -227,6 +109,200 @@ on conflict (nrp) do update set
   kecamatan = coalesce(nullif(trim(public.anggota.kecamatan), ''), excluded.kecamatan),
   aktif = true,
   has_account = true;
+
+-- 4. Migrasi & Penyambungan Ulang TANPA KEHILANGAN DATA dari public.profiles lama
+--    dan duplikat non-nominatif di public.anggota agar seluruh laporan beberapa hari
+--    yang lalu otomatis terhubung ke NRP Nominatif masing-masing Babinsa!
+do $$
+declare
+  rec record;
+  v_clean_nrp text;
+  v_clean_name text;
+  v_clean_desa text;
+  v_target_id uuid;
+  v_nominatif_nrps text[] := array[
+    '21970197771174','21070394930488','31950090180673','31970273070675',
+    '31990117880877','31010513100879','31960557210775','31980185030276',
+    '31040581141082','31960574950877','31020566980783','31020500481280',
+    '31030558550484','31040099920882','31050695160484','31071316451286'
+  ];
+begin
+  -- 4A. Sambungkan seluruh akun & laporan dari tabel public.profiles lama (jika ada)
+  if exists (
+    select 1
+    from information_schema.tables
+    where table_schema = 'public' and table_name = 'profiles'
+  ) then
+    for rec in select * from public.profiles loop
+      v_target_id := null;
+      v_clean_nrp := regexp_replace(coalesce(rec.nrp, ''), '[^0-9A-Za-z]+', '', 'g');
+      v_clean_name := lower(trim(regexp_replace(
+        regexp_replace(
+          coalesce(rec.nama, ''),
+          '^\s*(kapten\s+inf|letda|lettu|peltu|pelda|serma|serka|sertu|serda|kopka|koptu|kopda|praka|pratu|prada)\s+',
+          '',
+          'i'
+        ),
+        '[^a-zA-Z0-9]+',
+        ' ',
+        'g'
+      )));
+      v_clean_desa := lower(trim(regexp_replace(
+        regexp_replace(coalesce(rec.desa, rec.ket, ''), '^\s*(babinsa\s+)?(ds\.?|desa)\s*', '', 'i'),
+        '[^a-zA-Z0-9]+',
+        ' ',
+        'g'
+      )));
+
+      -- Prioritas 1: Cocokkan NRP bersih dengan baris Nominatif dulu, lalu semua anggota
+      if v_clean_nrp <> '' then
+        select a.id into v_target_id
+        from public.anggota a
+        where regexp_replace(coalesce(a.nrp, ''), '[^0-9A-Za-z]+', '', 'g') = v_clean_nrp
+        order by (a.nrp = any(v_nominatif_nrps)) desc
+        limit 1;
+      end if;
+
+      -- Prioritas 2: Cocokkan Nama bersih (persis atau mengandung) ke baris Nominatif
+      if v_target_id is null and length(v_clean_name) >= 3 then
+        select a.id into v_target_id
+        from public.anggota a
+        where a.nrp = any(v_nominatif_nrps)
+          and (
+            lower(trim(regexp_replace(
+              regexp_replace(coalesce(a.nama, ''), '^\s*(kapten\s+inf|letda|lettu|peltu|pelda|serma|serka|sertu|serda|kopka|koptu|kopda|praka|pratu|prada)\s+', '', 'i'),
+              '[^a-zA-Z0-9]+', ' ', 'g'
+            ))) = v_clean_name
+            or lower(trim(regexp_replace(coalesce(a.nama, ''), '[^a-zA-Z0-9]+', ' ', 'g'))) like '%' || v_clean_name || '%'
+            or v_clean_name like '%' || lower(trim(regexp_replace(
+              regexp_replace(coalesce(a.nama, ''), '^\s*(kapten\s+inf|letda|lettu|peltu|pelda|serma|serka|sertu|serda|kopka|koptu|kopda|praka|pratu|prada)\s+', '', 'i'),
+              '[^a-zA-Z0-9]+', ' ', 'g'
+            ))) || '%'
+          )
+        limit 1;
+      end if;
+
+      -- Prioritas 3: Cocokkan Desa tugas ke baris Nominatif Babinsa
+      if v_target_id is null and length(v_clean_desa) >= 4 and v_clean_desa <> 'wilayah binaan' then
+        select a.id into v_target_id
+        from public.anggota a
+        where a.nrp = any(v_nominatif_nrps)
+          and a.role = 'babinsa'
+          and lower(trim(regexp_replace(
+            regexp_replace(coalesce(a.desa, ''), '^\s*(ds\.?|desa)\s*', '', 'i'),
+            '[^a-zA-Z0-9]+', ' ', 'g'
+          ))) = v_clean_desa
+        limit 1;
+      end if;
+
+      if v_target_id is not null then
+        -- Pindahkan semua laporan lama dari rec.id ke v_target_id
+        if v_target_id <> rec.id then
+          update public.activities set user_id = v_target_id where user_id = rec.id;
+          update public.activities set verified_by = v_target_id where verified_by = rec.id;
+        end if;
+
+        update public.anggota
+        set
+          email = coalesce(nullif(trim(email), ''), coalesce(rec.email, '')),
+          no_hp = coalesce(nullif(trim(no_hp), ''), coalesce(rec.no_hp, '')),
+          has_account = true,
+          last_login_at = coalesce(last_login_at, rec.updated_at, rec.created_at),
+          login_count = greatest(coalesce(login_count, 0), 1)
+        where id = v_target_id;
+      else
+        -- Akun lama di luar 16 Nominatif: pertahankan utuh bersama id aslinya!
+        if v_clean_nrp = '' then
+          v_clean_nrp := coalesce(
+            nullif(regexp_replace(split_part(coalesce(rec.email, ''), '@', 1), '[^0-9A-Za-z]+', '', 'g'), ''),
+            'AKUN' || left(replace(rec.id::text, '-', ''), 8)
+          );
+        end if;
+
+        insert into public.anggota (
+          id, nrp, nama, desa, role, pangkat, ket, email, kodim, koramil,
+          kecamatan, tempat_ttd, no_hp, aktif, has_account, last_login_at, login_count, created_at
+        )
+        values (
+          rec.id,
+          v_clean_nrp,
+          coalesce(nullif(trim(rec.nama), ''), split_part(coalesce(rec.email, 'Personel'), '@', 1)),
+          coalesce(nullif(trim(rec.desa), ''), 'Wilayah Binaan'),
+          case
+            when v_clean_nrp = '21970197771174' or lower(trim(coalesce(rec.role, ''))) = 'admin' then 'admin'
+            else 'babinsa'
+          end,
+          coalesce(rec.pangkat, ''),
+          coalesce(rec.ket, ''),
+          coalesce(rec.email, ''),
+          coalesce(nullif(trim(rec.kodim), ''), 'KOMANDO DISTRIK MILITER 0625/PANGANDARAN'),
+          coalesce(nullif(trim(rec.koramil), ''), 'KOMANDO RAYON MILITER 2502/CIJULANG'),
+          coalesce(nullif(trim(rec.kecamatan), ''), 'Kec. Cijulang'),
+          coalesce(nullif(trim(rec.tempat_ttd), ''), 'Cijulang'),
+          coalesce(rec.no_hp, ''),
+          coalesce(rec.aktif, true),
+          true,
+          coalesce(rec.updated_at, rec.created_at),
+          1,
+          coalesce(rec.created_at, now())
+        )
+        on conflict (id) do nothing;
+      end if;
+    end loop;
+  end if;
+
+  -- 4B. Gabungkan duplikat non-Nominatif di public.anggota (jika hasil migrasi sebelumnya
+  --     sempat terpisah dari baris Nominatif resmi) & pindahkan semua laporannya
+  for rec in
+    select * from public.anggota
+    where not (nrp = any(v_nominatif_nrps))
+  loop
+    v_target_id := null;
+    v_clean_name := lower(trim(regexp_replace(
+      regexp_replace(coalesce(rec.nama, ''), '^\s*(kapten\s+inf|letda|lettu|peltu|pelda|serma|serka|sertu|serda|kopka|koptu|kopda|praka|pratu|prada)\s+', '', 'i'),
+      '[^a-zA-Z0-9]+', ' ', 'g'
+    )));
+    v_clean_desa := lower(trim(regexp_replace(
+      regexp_replace(coalesce(rec.desa, rec.ket, ''), '^\s*(babinsa\s+)?(ds\.?|desa)\s*', '', 'i'),
+      '[^a-zA-Z0-9]+', ' ', 'g'
+    )));
+
+    if length(v_clean_name) >= 3 then
+      select a.id into v_target_id
+      from public.anggota a
+      where a.nrp = any(v_nominatif_nrps)
+        and lower(trim(regexp_replace(
+          regexp_replace(coalesce(a.nama, ''), '^\s*(kapten\s+inf|letda|lettu|peltu|pelda|serma|serka|sertu|serda|kopka|koptu|kopda|praka|pratu|prada)\s+', '', 'i'),
+          '[^a-zA-Z0-9]+', ' ', 'g'
+        ))) = v_clean_name
+      limit 1;
+    end if;
+
+    if v_target_id is null and length(v_clean_desa) >= 4 and v_clean_desa <> 'wilayah binaan' then
+      select a.id into v_target_id
+      from public.anggota a
+      where a.nrp = any(v_nominatif_nrps)
+        and a.role = 'babinsa'
+        and lower(trim(regexp_replace(
+          regexp_replace(coalesce(a.desa, ''), '^\s*(ds\.?|desa)\s*', '', 'i'),
+          '[^a-zA-Z0-9]+', ' ', 'g'
+        ))) = v_clean_desa
+      limit 1;
+    end if;
+
+    if v_target_id is not null and v_target_id <> rec.id then
+      update public.activities set user_id = v_target_id where user_id = rec.id;
+      update public.activities set verified_by = v_target_id where verified_by = rec.id;
+      update public.anggota
+      set
+        last_login_at = coalesce(last_login_at, rec.last_login_at, rec.updated_at, rec.created_at),
+        login_count = greatest(coalesce(login_count, 0), coalesce(rec.login_count, 0), 1),
+        no_hp = coalesce(nullif(trim(no_hp), ''), rec.no_hp)
+      where id = v_target_id;
+      delete from public.anggota where id = rec.id;
+    end if;
+  end loop;
+end $$;
 
 -- 5. Fungsi & Trigger Updated_At otomatis
 create or replace function public.handle_updated_at()
