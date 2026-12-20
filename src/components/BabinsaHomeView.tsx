@@ -44,6 +44,7 @@ export default function BabinsaHomeView({
 }: BabinsaHomeViewProps) {
   const today = getTodayISO();
   const now = new Date();
+  const [periodView, setPeriodView] = useState<"all" | "month">("all");
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1);
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
   const [searchQuery, setSearchQuery] = useState("");
@@ -53,27 +54,28 @@ export default function BabinsaHomeView({
     [activities, today]
   );
 
-  const monthActivities = useMemo(() => {
+  const visiblePeriodActivities = useMemo(() => {
+    if (periodView === "all") return activities;
     const prefix = `${selectedYear}-${String(selectedMonth).padStart(2, "0")}`;
     return activities.filter((a) => a.tanggal.startsWith(prefix));
-  }, [activities, selectedMonth, selectedYear]);
+  }, [activities, periodView, selectedMonth, selectedYear]);
 
   const filteredList = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return monthActivities;
-    return monthActivities.filter(
+    if (!q) return visiblePeriodActivities;
+    return visiblePeriodActivities.filter(
       (a) =>
         a.uraian.toLowerCase().includes(q) ||
         a.kategori.toLowerCase().includes(q) ||
         a.lokasi_teks.toLowerCase().includes(q)
     );
-  }, [monthActivities, searchQuery]);
+  }, [visiblePeriodActivities, searchQuery]);
 
-  const totalBiayaBulan = monthActivities.reduce(
+  const totalBiayaPeriode = visiblePeriodActivities.reduce(
     (sum, a) => sum + (a.total_biaya || 0),
     0
   );
-  const approvedCount = monthActivities.filter(
+  const approvedCount = visiblePeriodActivities.filter(
     (a) => a.status_verifikasi === "disetujui"
   ).length;
 
@@ -138,18 +140,22 @@ export default function BabinsaHomeView({
         </div>
       </div>
 
-      {/* Ringkasan Bulanan */}
+      {/* Ringkasan Laporan */}
       <div className="grid grid-cols-3 gap-3">
         <div className="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm">
           <div className="flex items-center justify-between text-slate-500 text-xs">
-            <span>Giat Bulan Ini</span>
+            <span>
+              {periodView === "all" ? "Total Giat" : "Giat Bulan Ini"}
+            </span>
             <Calendar className="w-4 h-4 text-army-700" />
           </div>
           <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
-            {monthActivities.length}
+            {visiblePeriodActivities.length}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            {BULAN_INDONESIA[selectedMonth - 1]} {selectedYear}
+            {periodView === "all"
+              ? "s.d. hari ini"
+              : `${BULAN_INDONESIA[selectedMonth - 1]} ${selectedYear}`}
           </p>
         </div>
 
@@ -162,7 +168,7 @@ export default function BabinsaHomeView({
             {approvedCount}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            dari {monthActivities.length} laporan
+            dari {visiblePeriodActivities.length} laporan
           </p>
         </div>
 
@@ -172,37 +178,63 @@ export default function BabinsaHomeView({
             <Wallet className="w-4 h-4 text-brass-600" />
           </div>
           <p className="text-base sm:text-xl font-bold text-slate-900 mt-1 truncate">
-            {formatRupiahCurrency(totalBiayaBulan)}
+            {formatRupiahCurrency(totalBiayaPeriode)}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5">Total pertelaan</p>
         </div>
       </div>
 
-      {/* Filter Bulan & Pencarian */}
+      {/* Filter Periode & Pencarian */}
       <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-col sm:flex-row gap-2.5">
-        <div className="flex gap-2">
-          <select
-            value={selectedMonth}
-            onChange={(e) => setSelectedMonth(Number(e.target.value))}
-            className="px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-medium bg-white"
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setPeriodView("all")}
+            className={`px-3 py-2 rounded-xl text-xs font-semibold transition ${
+              periodView === "all"
+                ? "bg-army-800 text-white shadow-sm"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+            }`}
           >
-            {BULAN_INDONESIA.map((b, idx) => (
-              <option key={b} value={idx + 1}>
-                {b}
-              </option>
-            ))}
-          </select>
-          <select
-            value={selectedYear}
-            onChange={(e) => setSelectedYear(Number(e.target.value))}
-            className="px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-medium bg-white"
+            Semua s.d. Hari Ini ({activities.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setPeriodView("month")}
+            className={`px-3 py-2 rounded-xl text-xs font-semibold transition ${
+              periodView === "month"
+                ? "bg-army-800 text-white shadow-sm"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+            }`}
           >
-            {[selectedYear - 1, selectedYear, selectedYear + 1].map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </select>
+            Per Bulan
+          </button>
+          {periodView === "month" && (
+            <>
+              <select
+                value={selectedMonth}
+                onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                className="px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-medium bg-white"
+              >
+                {BULAN_INDONESIA.map((b, idx) => (
+                  <option key={b} value={idx + 1}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(Number(e.target.value))}
+                className="px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-medium bg-white"
+              >
+                {[selectedYear - 1, selectedYear, selectedYear + 1].map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
         </div>
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />

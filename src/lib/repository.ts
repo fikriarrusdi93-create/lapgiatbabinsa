@@ -34,6 +34,21 @@ function normalizeNrp(nrp: string): string {
   return (nrp || "").replace(/\s+/g, "").trim();
 }
 
+function nrpCompareKey(nrp: string): string {
+  return (nrp || "").replace(/[^0-9A-Za-z]/g, "").toUpperCase();
+}
+
+function normalizePersonName(nama: string): string {
+  return (nama || "")
+    .replace(
+      /^\s*(kapten\s+inf|letda|lettu|peltu|pelda|serma|serka|sertu|serda|kopka|koptu|kopda|praka|pratu|prada)\s+/i,
+      ""
+    )
+    .replace(/[^a-zA-Z0-9]+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
 function formatDesaLabel(desaInput: string): string {
   const cleaned = (desaInput || "").trim();
   if (!cleaned) return "Wilayah Binaan";
@@ -266,13 +281,17 @@ function mergeAnggotaAndLegacyProfiles(
   legacyRows: Profile[]
 ): Profile[] {
   const byId = new Map<string, Profile>();
-  const byNrp = new Map<string, Profile>();
+  const byNrpKey = new Map<string, Profile>();
+  const byNameKey = new Map<string, Profile>();
 
   const result: Profile[] = anggotaRows.map((row) => {
     const norm = normalizeProfileRow(row);
     byId.set(norm.id, norm);
-    if (norm.nrp && norm.nrp !== "-") {
-      byNrp.set(norm.nrp, norm);
+    const nKey = nrpCompareKey(norm.nrp);
+    if (nKey) byNrpKey.set(nKey, norm);
+    const nameKey = normalizePersonName(norm.nama);
+    if (nameKey.length >= 3 && !byNameKey.has(nameKey)) {
+      byNameKey.set(nameKey, norm);
     }
     return norm;
   });
@@ -280,11 +299,13 @@ function mergeAnggotaAndLegacyProfiles(
   for (const legacy of legacyRows) {
     const existingById = byId.get(legacy.id);
     if (existingById) {
-      // Sudah ada di anggota dengan ID yang sama — lengkapi data yang kosong saja
       existingById.email = existingById.email || legacy.email;
       existingById.no_hp = existingById.no_hp || legacy.no_hp;
       existingById.last_login_at =
-        existingById.last_login_at || legacy.last_login_at || legacy.created_at || null;
+        existingById.last_login_at ||
+        legacy.last_login_at ||
+        legacy.created_at ||
+        null;
       existingById.login_count = Math.max(
         existingById.login_count || 0,
         legacy.login_count || 1
@@ -292,19 +313,26 @@ function mergeAnggotaAndLegacyProfiles(
       continue;
     }
 
-    const existingByNrp =
-      legacy.nrp && legacy.nrp !== "-" ? byNrp.get(legacy.nrp) : undefined;
-    if (existingByNrp) {
-      // NRP sama tetapi UUID berbeda: simpan legacy.id di legacy_ids agar semua laporan lama tetap terbaca!
-      const mergedLegacyIds = new Set<string>(existingByNrp.legacy_ids || []);
+    const legacyNrpKey = nrpCompareKey(legacy.nrp);
+    const legacyNameKey = normalizePersonName(legacy.nama);
+    const matchedTarget =
+      (legacyNrpKey ? byNrpKey.get(legacyNrpKey) : undefined) ||
+      (legacyNameKey.length >= 3 ? byNameKey.get(legacyNameKey) : undefined);
+
+    if (matchedTarget) {
+      // Simpan legacy.id di legacy_ids agar seluruh laporan lama beberapa hari lalu tetap terbaca
+      const mergedLegacyIds = new Set<string>(matchedTarget.legacy_ids || []);
       mergedLegacyIds.add(legacy.id);
-      existingByNrp.legacy_ids = Array.from(mergedLegacyIds);
-      existingByNrp.email = existingByNrp.email || legacy.email;
-      existingByNrp.no_hp = existingByNrp.no_hp || legacy.no_hp;
-      existingByNrp.last_login_at =
-        existingByNrp.last_login_at || legacy.last_login_at || legacy.created_at || null;
-      existingByNrp.login_count = Math.max(
-        existingByNrp.login_count || 0,
+      matchedTarget.legacy_ids = Array.from(mergedLegacyIds);
+      matchedTarget.email = matchedTarget.email || legacy.email;
+      matchedTarget.no_hp = matchedTarget.no_hp || legacy.no_hp;
+      matchedTarget.last_login_at =
+        matchedTarget.last_login_at ||
+        legacy.last_login_at ||
+        legacy.created_at ||
+        null;
+      matchedTarget.login_count = Math.max(
+        matchedTarget.login_count || 0,
         legacy.login_count || 1
       );
       continue;
@@ -313,8 +341,9 @@ function mergeAnggotaAndLegacyProfiles(
     // Akun lama yang belum ada di anggota (termasuk akun custom yang sudah berjalan): pertahankan utuh!
     result.push(legacy);
     byId.set(legacy.id, legacy);
-    if (legacy.nrp && legacy.nrp !== "-") {
-      byNrp.set(legacy.nrp, legacy);
+    if (legacyNrpKey) byNrpKey.set(legacyNrpKey, legacy);
+    if (legacyNameKey.length >= 3 && !byNameKey.has(legacyNameKey)) {
+      byNameKey.set(legacyNameKey, legacy);
     }
   }
 
@@ -604,11 +633,24 @@ export const repository = {
       );
     }
 
-    // Cek juga akun lama di public.profiles agar akun yang sudah berjalan tetap bisa login dengan NRP
+    // Cek juga akun lama di public.profiles agar akun & laporan beberapa hari lalu tetap terhubung
     const legacyProfiles = await fetchLegacyProfilesCloud();
-    const matchedLegacy = legacyProfiles.find(
-      (p) => normalizeNrp(p.nrp) === targetNrp
+    const targetNrpKey = nrpCompareKey(targetNrp);
+    const matchedSeedForName = NOMINATIF_KORAMIL_2502.find(
+      (s) => nrpCompareKey(s.nrp) === targetNrpKey
     );
+    const targetNameKey = normalizePersonName(
+      (data as Profile | null)?.nama || matchedSeedForName?.nama || ""
+    );
+
+    const matchedLegacyList = legacyProfiles.filter((p) => {
+      if (nrpCompareKey(p.nrp) === targetNrpKey && targetNrpKey) return true;
+      if (targetNameKey.length >= 3) {
+        return normalizePersonName(p.nama) === targetNameKey;
+      }
+      return false;
+    });
+    const matchedLegacy = matchedLegacyList[0];
 
     if (!data && matchedLegacy) {
       // Pertahankan ID asli dari profiles lama agar semua laporan activities.user_id tetap utuh!
@@ -678,10 +720,16 @@ export const repository = {
     }
 
     const existing = normalizeProfileRow(data as Profile);
+    const combinedLegacyIds = Array.from(
+      new Set([
+        ...(existing.legacy_ids || []),
+        ...matchedLegacyList
+          .map((p) => p.id)
+          .filter((lid) => lid && lid !== existing.id),
+      ])
+    );
     const legacyIds =
-      matchedLegacy && matchedLegacy.id !== existing.id
-        ? [matchedLegacy.id]
-        : existing.legacy_ids;
+      combinedLegacyIds.length > 0 ? combinedLegacyIds : undefined;
     const nextLoginCount = (existing.login_count || 0) + 1;
 
     // Catat waktu login terakhir di database agar Admin bisa memantau semua Babinsa yang login
@@ -1289,7 +1337,8 @@ export const repository = {
       .from("activities")
       .select("*")
       .order("tanggal", { ascending: false })
-      .order("waktu_absen", { ascending: false });
+      .order("waktu_absen", { ascending: false })
+      .range(0, 4999);
 
     if (idList.length === 1) {
       query = query.eq("user_id", idList[0]);
@@ -1300,6 +1349,42 @@ export const repository = {
     const { data, error } = await query;
     if (error) throw new Error(error.message);
     return (data || []) as Activity[];
+  },
+
+  /**
+   * Berlangganan pembaruan realtime (Supabase Realtime) untuk tabel activities & anggota
+   * agar data laporan terbaru dan status login langsung ter-update otomatis s.d. hari ini.
+   */
+  subscribeRealtime(onChange: () => void): () => void {
+    const supabase = getSupabaseClient();
+    if (!supabase) return () => {};
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const trigger = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        onChange();
+      }, 400);
+    };
+
+    const channel = supabase
+      .channel("si-babinsa-live-sync")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "activities" },
+        trigger
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "anggota" },
+        trigger
+      )
+      .subscribe();
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      void supabase.removeChannel(channel);
+    };
   },
 
   async createActivity(input: CreateActivityInput): Promise<Activity> {

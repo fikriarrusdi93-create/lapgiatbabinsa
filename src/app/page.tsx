@@ -52,6 +52,7 @@ export default function AppPage() {
     undefined
   );
   const [refreshing, setRefreshing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>("");
   const [loadError, setLoadError] = useState<string>("");
   const [toast, setToast] = useState<string>("");
 
@@ -82,6 +83,10 @@ export default function AppPage() {
       ]);
       setAllProfiles(profilesList);
       setActivities(acts);
+      const now = new Date();
+      setLastSyncedAt(
+        `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")} WIB`
+      );
     } catch (err) {
       setLoadError(
         err instanceof Error
@@ -112,6 +117,35 @@ export default function AppPage() {
       mounted = false;
     };
   }, [refreshData]);
+
+  // Sinkronisasi otomatis (Realtime + saat tab aktif kembali + interval 30 detik)
+  // agar laporan dari beberapa hari lalu hingga hari ini selalu ter-update
+  useEffect(() => {
+    if (!profile) return;
+
+    const unsubscribe = repository.subscribeRealtime(() => {
+      void refreshData(profile);
+    });
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void refreshData(profile);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshData(profile);
+      }
+    }, 30000);
+
+    return () => {
+      unsubscribe();
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.clearInterval(intervalId);
+    };
+  }, [profile, refreshData]);
 
   async function handleAuthenticated(loggedIn: Profile) {
     setProfile(loggedIn);
@@ -490,6 +524,7 @@ export default function AppPage() {
               onClearInitialBabinsa={() => setDailyBabinsaId(undefined)}
               onRefresh={() => refreshData(profile)}
               refreshing={refreshing}
+              lastSyncedAt={lastSyncedAt}
               onVerifyActivity={handleVerifyActivity}
               onOpenReportForBabinsa={(babinsaId) => {
                 setReportBabinsaId(babinsaId);

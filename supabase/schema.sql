@@ -74,12 +74,14 @@ create index if not exists idx_activities_tanggal on public.activities (tanggal 
 create index if not exists idx_activities_status on public.activities (status_verifikasi);
 
 -- 3. Migrasi TANPA KEHILANGAN DATA dari tabel public.profiles lama (jika sudah berjalan)
---    - Mempertahankan seluruh akun lama (termasuk akun dengan NRP kosong)
---    - Menjaga agar seluruh laporan yang sudah diunggah di public.activities tetap terhubung!
+--    - Mencocokkan NRP (mengabaikan spasi/titik/strip) maupun Nama personel
+--    - Menjaga agar seluruh laporan yang sudah diunggah beberapa hari lalu di
+--      public.activities otomatis terhubung dan langsung tampil s.d. hari ini!
 do $$
 declare
   rec record;
   v_clean_nrp text;
+  v_clean_name text;
   v_existing_anggota_id uuid;
 begin
   if exists (
@@ -88,22 +90,54 @@ begin
     where table_schema = 'public' and table_name = 'profiles'
   ) then
     for rec in select * from public.profiles loop
-      v_clean_nrp := regexp_replace(coalesce(rec.nrp, ''), '\s+', '', 'g');
-      if v_clean_nrp = '' or v_clean_nrp = '-' then
+      v_clean_nrp := regexp_replace(coalesce(rec.nrp, ''), '[^0-9A-Za-z]+', '', 'g');
+      v_clean_name := lower(trim(regexp_replace(
+        regexp_replace(
+          coalesce(rec.nama, ''),
+          '^\s*(kapten\s+inf|letda|lettu|peltu|pelda|serma|serka|sertu|serda|kopka|koptu|kopda|praka|pratu|prada)\s+',
+          '',
+          'i'
+        ),
+        '[^a-zA-Z0-9]+',
+        ' ',
+        'g'
+      )));
+
+      if v_clean_nrp = '' then
         v_clean_nrp := coalesce(
-          nullif(regexp_replace(split_part(coalesce(rec.email, ''), '@', 1), '\s+', '', 'g'), ''),
-          'AKUN-' || left(rec.id::text, 8)
+          nullif(regexp_replace(split_part(coalesce(rec.email, ''), '@', 1), '[^0-9A-Za-z]+', '', 'g'), ''),
+          'AKUN' || left(replace(rec.id::text, '-', ''), 8)
         );
       end if;
 
+      -- 1) Cari berdasarkan NRP bersih
       select a.id
       into v_existing_anggota_id
       from public.anggota a
-      where regexp_replace(coalesce(a.nrp, ''), '\s+', '', 'g') = v_clean_nrp
+      where regexp_replace(coalesce(a.nrp, ''), '[^0-9A-Za-z]+', '', 'g') = v_clean_nrp
       limit 1;
 
+      -- 2) Jika belum cocok NRP (mis. salah ketik/kosong saat daftar lama), cocokkan berdasarkan Nama bersih
+      if v_existing_anggota_id is null and length(v_clean_name) >= 3 then
+        select a.id
+        into v_existing_anggota_id
+        from public.anggota a
+        where lower(trim(regexp_replace(
+          regexp_replace(
+            coalesce(a.nama, ''),
+            '^\s*(kapten\s+inf|letda|lettu|peltu|pelda|serma|serka|sertu|serda|kopka|koptu|kopda|praka|pratu|prada)\s+',
+            '',
+            'i'
+          ),
+          '[^a-zA-Z0-9]+',
+          ' ',
+          'g'
+        ))) = v_clean_name
+        limit 1;
+      end if;
+
       if v_existing_anggota_id is not null then
-        -- Jika NRP sudah ada di tabel anggota dengan UUID berbeda, sambungkan semua laporan lama ke anggota.id
+        -- Sambungkan seluruh laporan lama ke anggota.id yang aktif agar langsung tampil
         if v_existing_anggota_id <> rec.id then
           update public.activities
           set user_id = v_existing_anggota_id
@@ -337,3 +371,20 @@ create policy "Delete dokumentasi NRP app"
   on storage.objects for delete
   to anon, authenticated
   using (bucket_id = 'dokumentasi');
+
+-- 8. Aktifkan Supabase Realtime agar laporan baru & status login langsung tampil otomatis
+do $$
+begin
+  alter publication supabase_realtime add table public.activities;
+exception
+  when duplicate_object then null;
+  when undefined_object then null;
+end $$;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.anggota;
+exception
+  when duplicate_object then null;
+  when undefined_object then null;
+end $$;

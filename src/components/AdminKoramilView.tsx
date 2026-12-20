@@ -40,7 +40,16 @@ import { StatusBadge } from "./BabinsaHomeView";
 import TniLogo from "./TniLogo";
 
 type LoginFilterMode = "all" | "logged_in" | "not_logged_in";
-type PeriodMode = "all" | "today" | "date" | "month";
+type PeriodMode = "all" | "today" | "7days" | "30days" | "date" | "month";
+
+function getOffsetDateISO(daysAgo: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
 interface AdminKoramilViewProps {
   adminProfile: Profile;
@@ -50,6 +59,7 @@ interface AdminKoramilViewProps {
   onClearInitialBabinsa?: () => void;
   onRefresh: () => Promise<void>;
   refreshing?: boolean;
+  lastSyncedAt?: string;
   onVerifyActivity: (
     id: string,
     status: VerificationStatus,
@@ -67,6 +77,7 @@ export default function AdminKoramilView({
   onClearInitialBabinsa,
   onRefresh,
   refreshing = false,
+  lastSyncedAt = "",
   onVerifyActivity,
   onOpenReportForBabinsa,
   onOpenMembers,
@@ -267,11 +278,68 @@ export default function AdminKoramilView({
   ]);
 
   const monthPrefix = `${selectedYear}-${String(selectedMonth).padStart(2, "0")}`;
+  const sevenDaysAgo = getOffsetDateISO(6);
+  const thirtyDaysAgo = getOffsetDateISO(29);
+
+  // Rekap kronologi harian dari laporan paling awal beberapa hari lalu s.d. hari ini
+  const dailyTimeline = useMemo(() => {
+    const map = new Map<
+      string,
+      { tanggal: string; count: number; babinsaIds: Set<string>; totalBiaya: number }
+    >();
+    activities.forEach((act) => {
+      if (!act.tanggal) return;
+      const ownerId = canonicalOwnerId(act.user_id);
+      const cur = map.get(act.tanggal) || {
+        tanggal: act.tanggal,
+        count: 0,
+        babinsaIds: new Set<string>(),
+        totalBiaya: 0,
+      };
+      cur.count += 1;
+      cur.babinsaIds.add(ownerId);
+      cur.totalBiaya += act.total_biaya || 0;
+      map.set(act.tanggal, cur);
+    });
+    return Array.from(map.values())
+      .map((item) => ({
+        tanggal: item.tanggal,
+        count: item.count,
+        babinsaCount: item.babinsaIds.size,
+        totalBiaya: item.totalBiaya,
+      }))
+      .sort((a, b) => b.tanggal.localeCompare(a.tanggal));
+  }, [activities, canonicalOwnerId]);
+
+  const dateRangeInfo = useMemo(() => {
+    if (dailyTimeline.length === 0) return null;
+    const newest = dailyTimeline[0].tanggal;
+    const oldest = dailyTimeline[dailyTimeline.length - 1].tanggal;
+    return { oldest, newest, totalDays: dailyTimeline.length };
+  }, [dailyTimeline]);
+
+  const sevenDaysCount = useMemo(
+    () =>
+      activities.filter(
+        (a) => a.tanggal >= sevenDaysAgo && a.tanggal <= today
+      ).length,
+    [activities, sevenDaysAgo, today]
+  );
 
   // Laporan harian sesuai periode + filter Babinsa, kategori, status, dan pencarian
   const periodActivities = useMemo(() => {
     if (periodMode === "today") {
       return activities.filter((a) => a.tanggal === today);
+    }
+    if (periodMode === "7days") {
+      return activities.filter(
+        (a) => a.tanggal >= sevenDaysAgo && a.tanggal <= today
+      );
+    }
+    if (periodMode === "30days") {
+      return activities.filter(
+        (a) => a.tanggal >= thirtyDaysAgo && a.tanggal <= today
+      );
     }
     if (periodMode === "date") {
       return activities.filter((a) => a.tanggal === selectedDate);
@@ -280,7 +348,15 @@ export default function AdminKoramilView({
       return activities.filter((a) => a.tanggal.startsWith(monthPrefix));
     }
     return activities;
-  }, [activities, periodMode, today, selectedDate, monthPrefix]);
+  }, [
+    activities,
+    periodMode,
+    today,
+    sevenDaysAgo,
+    thirtyDaysAgo,
+    selectedDate,
+    monthPrefix,
+  ]);
 
   const filteredActivities = useMemo(() => {
     const q = reportSearch.trim().toLowerCase();
@@ -324,10 +400,12 @@ export default function AdminKoramilView({
 
   const periodSummaryLabel = useMemo(() => {
     if (periodMode === "today") return `Hari ini (${formatTanggalIndo(today)})`;
+    if (periodMode === "7days") return "7 hari terakhir s.d. hari ini";
+    if (periodMode === "30days") return "30 hari terakhir s.d. hari ini";
     if (periodMode === "date") return formatTanggalIndo(selectedDate);
     if (periodMode === "month")
       return `${BULAN_INDONESIA[selectedMonth - 1]} ${selectedYear}`;
-    return "Semua laporan masuk";
+    return "Semua laporan s.d. hari ini";
   }, [periodMode, today, selectedDate, selectedMonth, selectedYear]);
 
   const selectedBabinsaProfile =
@@ -754,8 +832,30 @@ export default function AdminKoramilView({
               Semua Laporan yang Diinput Babinsa ({filteredActivities.length})
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Seluruh absensi, dokumentasi, lokasi GPS, dan rincian biaya harian
-              yang diinput oleh Babinsa.
+              {dateRangeInfo ? (
+                <>
+                  Data terbaca dari{" "}
+                  <strong className="text-slate-700">
+                    {formatTanggalIndo(dateRangeInfo.oldest)}
+                  </strong>{" "}
+                  s.d.{" "}
+                  <strong className="text-slate-700">
+                    {formatTanggalIndo(
+                      dateRangeInfo.newest > today
+                        ? dateRangeInfo.newest
+                        : today
+                    )}
+                  </strong>{" "}
+                  ({dateRangeInfo.totalDays} hari aktif)
+                  {lastSyncedAt ? ` • Diperbarui ${lastSyncedAt}` : ""}
+                </>
+              ) : (
+                <>
+                  Seluruh absensi, dokumentasi, lokasi GPS, dan rincian biaya
+                  harian yang diinput oleh Babinsa
+                  {lastSyncedAt ? ` • Diperbarui ${lastSyncedAt}` : ""}.
+                </>
+              )}
             </p>
           </div>
 
@@ -803,6 +903,64 @@ export default function AdminKoramilView({
           </div>
         )}
 
+        {/* Ringkasan Kronologi Per Tanggal (Beberapa Hari Lalu s.d. Hari Ini) */}
+        {dailyTimeline.length > 0 && (
+          <div className="bg-slate-50 rounded-xl border border-slate-200 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-bold text-slate-700 uppercase tracking-wide flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-army-700" />
+                Rekap Laporan Per Tanggal (s.d. Hari Ini)
+              </p>
+              <span className="text-[11px] text-slate-500">
+                Klik tanggal untuk memfilter
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {dailyTimeline.slice(0, 14).map((dayItem) => {
+                const isToday = dayItem.tanggal === today;
+                const isActiveDay =
+                  periodMode === "date" && selectedDate === dayItem.tanggal;
+                return (
+                  <button
+                    key={dayItem.tanggal}
+                    type="button"
+                    onClick={() => {
+                      if (isActiveDay) {
+                        setPeriodMode("all");
+                      } else {
+                        setSelectedDate(dayItem.tanggal);
+                        setPeriodMode("date");
+                      }
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition flex items-center gap-1.5 ${
+                      isActiveDay
+                        ? "bg-army-800 text-white border-army-800 shadow-sm"
+                        : isToday
+                          ? "bg-emerald-50 text-emerald-900 border-emerald-300 hover:bg-emerald-100"
+                          : "bg-white text-slate-700 border-slate-200 hover:border-army-400"
+                    }`}
+                  >
+                    <span>
+                      {isToday
+                        ? `Hari Ini (${formatTanggalIndo(dayItem.tanggal)})`
+                        : formatTanggalIndo(dayItem.tanggal)}
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                        isActiveDay
+                          ? "bg-brass-500 text-army-950"
+                          : "bg-army-100 text-army-900"
+                      }`}
+                    >
+                      {dayItem.count} giat
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Pilihan Mode Periode Waktu */}
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -814,7 +972,7 @@ export default function AdminKoramilView({
                 : "bg-slate-100 text-slate-600 hover:bg-slate-200"
             }`}
           >
-            Semua Laporan ({activities.length})
+            Semua s.d. Hari Ini ({activities.length})
           </button>
           <button
             type="button"
@@ -826,6 +984,28 @@ export default function AdminKoramilView({
             }`}
           >
             Hari Ini ({todayActivitiesCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setPeriodMode("7days")}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+              periodMode === "7days"
+                ? "bg-army-800 text-white shadow-sm"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+            }`}
+          >
+            7 Hari Terakhir ({sevenDaysCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setPeriodMode("30days")}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+              periodMode === "30days"
+                ? "bg-army-800 text-white shadow-sm"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+            }`}
+          >
+            30 Hari Terakhir
           </button>
           <button
             type="button"
