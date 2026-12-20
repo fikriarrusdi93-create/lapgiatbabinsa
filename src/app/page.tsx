@@ -107,7 +107,15 @@ export default function AppPage() {
         if (mounted && current) {
           setProfile(current);
           setActiveTab(current.role === "admin" ? "admin" : "home");
+          const synced = await repository
+            .syncLocalActivitiesToCloud(current)
+            .catch(() => 0);
           await refreshData(current);
+          if (synced > 0) {
+            showToast(
+              `${synced} laporan tersimpan di perangkat berhasil disinkronkan ke Supabase Cloud.`
+            );
+          }
         }
       } finally {
         if (mounted) setLoading(false);
@@ -116,7 +124,7 @@ export default function AppPage() {
     return () => {
       mounted = false;
     };
-  }, [refreshData]);
+  }, [refreshData, showToast]);
 
   // Sinkronisasi otomatis (Realtime + saat tab aktif kembali + interval 30 detik)
   // agar laporan dari beberapa hari lalu hingga hari ini selalu ter-update
@@ -150,7 +158,15 @@ export default function AppPage() {
   async function handleAuthenticated(loggedIn: Profile) {
     setProfile(loggedIn);
     setActiveTab(loggedIn.role === "admin" ? "admin" : "home");
+    const synced = await repository
+      .syncLocalActivitiesToCloud(loggedIn)
+      .catch(() => 0);
     await refreshData(loggedIn);
+    if (synced > 0) {
+      showToast(
+        `${synced} laporan tersimpan di perangkat berhasil disinkronkan ke Supabase Cloud.`
+      );
+    }
   }
 
   async function handleLogout() {

@@ -20,6 +20,7 @@ import {
 
 const LS_PROFILES_KEY = "sibabinsa_profiles_v2";
 const LS_ACTIVITIES_KEY = "sibabinsa_activities_v2";
+const LS_SYNCED_LOCAL_ACT_KEY = "sibabinsa_synced_local_act_ids_v1";
 const LS_SESSION_USER_KEY = "sibabinsa_session_user_v3";
 const LS_SESSION_NRP_KEY = "sibabinsa_session_nrp_v3";
 const LS_LEGACY_SESSION_USER_KEY = "sibabinsa_session_user_v2";
@@ -1596,5 +1597,141 @@ export const repository = {
     }
     const { error } = await supabase.from("activities").delete().eq("id", id);
     if (error) throw new Error(error.message);
+  },
+
+  /**
+   * Jika perangkat/HP Babinsa sebelumnya pernah menyimpan laporan di penyimpanan lokal
+   * (saat belum terhubung Supabase Cloud), otomatis unggah & sinkronkan ke Supabase Cloud
+   * tanpa duplikasi agar laporan beberapa hari lalu langsung muncul di Dashboard Admin.
+   */
+  async syncLocalActivitiesToCloud(activeProfile: Profile): Promise<number> {
+    if (!isBrowser()) return 0;
+    const supabase = getSupabaseClient();
+    if (!supabase) return 0;
+
+    let localActivities: Activity[] = [];
+    try {
+      const raw = window.localStorage.getItem(LS_ACTIVITIES_KEY);
+      if (!raw) return 0;
+      localActivities = JSON.parse(raw) as Activity[];
+    } catch {
+      return 0;
+    }
+    if (!Array.isArray(localActivities) || localActivities.length === 0) {
+      return 0;
+    }
+
+    let syncedIds = new Set<string>();
+    try {
+      const rawSynced = window.localStorage.getItem(LS_SYNCED_LOCAL_ACT_KEY);
+      if (rawSynced) {
+        syncedIds = new Set<string>(JSON.parse(rawSynced) as string[]);
+      }
+    } catch {
+      syncedIds = new Set<string>();
+    }
+
+    const pending = localActivities.filter((a) => a && a.id && !syncedIds.has(a.id));
+    if (pending.length === 0) return 0;
+
+    // Peta profil lokal -> NRP/Nama agar jika Admin membuka browser yang punya data lokal,
+    // laporan dipetakan ke Babinsa pemilik aslinya di cloud
+    let localProfiles: Profile[] = [];
+    try {
+      const rawProf = window.localStorage.getItem(LS_PROFILES_KEY);
+      if (rawProf) localProfiles = JSON.parse(rawProf) as Profile[];
+    } catch {
+      localProfiles = [];
+    }
+    const localProfById = new Map<string, Profile>();
+    localProfiles.forEach((p) => localProfById.set(p.id, p));
+
+    const cloudProfiles =
+      activeProfile.role === "admin"
+        ? await this.listProfiles().catch(() => [activeProfile])
+        : [activeProfile];
+
+    const resolveCloudUserId = (localUserId: string): string | null => {
+      if (activeProfile.role !== "admin") {
+        // Pada HP Babinsa, cocokkan jika user_id sama, NRP sama, atau memang perangkat pribadi Babinsa tsb
+        const lp = localProfById.get(localUserId);
+        if (
+          !lp ||
+          lp.id === activeProfile.id ||
+          nrpCompareKey(lp.nrp) === nrpCompareKey(activeProfile.nrp) ||
+          normalizePersonName(lp.nama) === normalizePersonName(activeProfile.nama)
+        ) {
+          return activeProfile.id;
+        }
+        return null;
+      }
+
+      const lp = localProfById.get(localUserId);
+      if (!lp) return activeProfile.id;
+      const matched = cloudProfiles.find(
+        (cp) =>
+          cp.id === lp.id ||
+          (nrpCompareKey(lp.nrp) &&
+            nrpCompareKey(cp.nrp) === nrpCompareKey(lp.nrp)) ||
+          (normalizePersonName(lp.nama).length >= 3 &&
+            normalizePersonName(cp.nama) === normalizePersonName(lp.nama))
+      );
+      return matched ? matched.id : activeProfile.id;
+    };
+
+    const existingCloud = await this.listActivities(
+      activeProfile.role === "admin" ? undefined : activeProfile.id
+    ).catch(() => [] as Activity[]);
+
+    const existingSignatures = new Set(
+      existingCloud.map(
+        (a) =>
+          `${a.user_id}|${a.tanggal}|${a.waktu_absen}|${(a.uraian || "").trim()}`
+      )
+    );
+
+    let syncedCount = 0;
+    for (const act of pending) {
+      const targetUserId = resolveCloudUserId(act.user_id);
+      if (!targetUserId) continue;
+
+      const sig = `${targetUserId}|${act.tanggal}|${act.waktu_absen}|${(act.uraian || "").trim()}`;
+      if (existingSignatures.has(sig)) {
+        syncedIds.add(act.id);
+        continue;
+      }
+
+      try {
+        await this.createActivity({
+          user_id: targetUserId,
+          tanggal: act.tanggal,
+          waktu_absen: act.waktu_absen,
+          kategori: act.kategori,
+          uraian: act.uraian,
+          foto_data_url: act.foto_url,
+          latitude: act.latitude,
+          longitude: act.longitude,
+          lokasi_teks: act.lokasi_teks || "",
+          biaya_items: act.biaya_items || [],
+          total_biaya: act.total_biaya || 0,
+        });
+        existingSignatures.add(sig);
+        syncedIds.add(act.id);
+        syncedCount += 1;
+      } catch {
+        // Biarkan tetap pending agar bisa dicoba lagi pada sesi berikutnya
+      }
+    }
+
+    try {
+      window.localStorage.setItem(
+        LS_SYNCED_LOCAL_ACT_KEY,
+        JSON.stringify(Array.from(syncedIds))
+      );
+    } catch {
+      // Abaikan jika storage penuh
+    }
+
+    return syncedCount;
   },
 };
