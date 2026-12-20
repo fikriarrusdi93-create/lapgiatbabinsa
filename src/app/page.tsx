@@ -24,6 +24,7 @@ import {
   DEFAULT_KORAMIL,
   Profile,
   VerificationStatus,
+  formatNamaPersonel,
 } from "@/types";
 import { repository } from "@/lib/repository";
 import AuthScreen from "@/components/AuthScreen";
@@ -74,7 +75,9 @@ export default function AppPage() {
           ? repository.listProfiles()
           : Promise.resolve([activeProfile]),
         repository.listActivities(
-          activeProfile.role === "admin" ? undefined : activeProfile.id
+          activeProfile.role === "admin"
+            ? undefined
+            : [activeProfile.id, ...(activeProfile.legacy_ids || [])]
         ),
       ]);
       setAllProfiles(profilesList);
@@ -94,6 +97,7 @@ export default function AppPage() {
     let mounted = true;
     (async () => {
       try {
+        await repository.initDatabase();
         const current = await repository.getCurrentProfile();
         if (mounted && current) {
           setProfile(current);
@@ -293,14 +297,12 @@ export default function AppPage() {
       <div className="p-4 border-t border-white/15 bg-black/25 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="text-xs font-bold text-white truncate">
-            {profile.role === "admin"
-              ? profile.nama
-              : `${profile.pangkat} ${profile.nama}`}
+            {formatNamaPersonel(profile)}
           </p>
           <p className="text-[11px] text-army-200 truncate">
             {profile.role === "admin"
-              ? "Admin Satuan"
-              : profile.ket || profile.desa}
+              ? `Admin • NRP ${profile.nrp}`
+              : `${profile.desa} • NRP ${profile.nrp}`}
           </p>
         </div>
         <button
@@ -405,13 +407,11 @@ export default function AppPage() {
           <div className="flex items-center gap-2 shrink-0">
             <div className="hidden sm:block text-right">
               <p className="text-xs font-bold leading-tight">
-                {profile.role === "admin"
-                  ? profile.nama
-                  : `${profile.pangkat} ${profile.nama}`}
+                {formatNamaPersonel(profile)}
               </p>
               <p className="text-[10px] text-army-200">
                 {profile.role === "admin"
-                  ? "Admin Satuan"
+                  ? `Admin • NRP ${profile.nrp}`
                   : `NRP ${profile.nrp}`}
               </p>
             </div>

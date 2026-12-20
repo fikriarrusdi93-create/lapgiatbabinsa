@@ -107,9 +107,9 @@ export default function ProfileView({ profile, onUpdated }: ProfileViewProps) {
                 </label>
                 <input
                   type="text"
-                  required
                   value={pangkat}
                   onChange={(e) => setPangkat(e.target.value)}
+                  placeholder="Contoh: Serma / Sertu"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
                 />
               </div>

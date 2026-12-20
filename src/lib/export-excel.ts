@@ -3,6 +3,7 @@ import {
   Activity,
   BULAN_INDONESIA,
   Profile,
+  formatNamaPersonel,
   formatRupiahNumber,
   formatTanggalLaporan,
 } from "@/types";
@@ -50,7 +51,13 @@ export async function exportBabinsaExcel({
     a.tanggal.localeCompare(b.tanggal)
   );
   const bulanNama = BULAN_INDONESIA[month - 1] || "";
-  const identitasBaris = `${profile.pangkat} ${profile.nama} ${profile.desa} ${profile.kecamatan}`.toUpperCase();
+  const identitasBaris = `${formatNamaPersonel(profile)} ${profile.desa} ${profile.kecamatan}`
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+  const pangkatNrp = profile.pangkat
+    ? `${profile.pangkat} NRP ${profile.nrp}`
+    : `NRP ${profile.nrp}`;
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "SI-BABINSA";
@@ -215,7 +222,7 @@ export async function exportBabinsaExcel({
   };
 
   wsLaporan.mergeCells(`C${ttdStart1 + 6}:E${ttdStart1 + 6}`);
-  wsLaporan.getCell(`C${ttdStart1 + 6}`).value = `${profile.pangkat} NRP ${profile.nrp}`;
+  wsLaporan.getCell(`C${ttdStart1 + 6}`).value = pangkatNrp;
   wsLaporan.getCell(`C${ttdStart1 + 6}`).alignment = { horizontal: "center" };
   wsLaporan.getCell(`C${ttdStart1 + 6}`).font = { name: "Arial", size: 10 };
 
@@ -365,7 +372,7 @@ export async function exportBabinsaExcel({
   };
 
   wsPertelaan.mergeCells(`C${ttdStart2 + 6}:D${ttdStart2 + 6}`);
-  wsPertelaan.getCell(`C${ttdStart2 + 6}`).value = `${profile.pangkat} NRP ${profile.nrp}`;
+  wsPertelaan.getCell(`C${ttdStart2 + 6}`).value = pangkatNrp;
   wsPertelaan.getCell(`C${ttdStart2 + 6}`).alignment = { horizontal: "center" };
   wsPertelaan.getCell(`C${ttdStart2 + 6}`).font = { name: "Arial", size: 10 };
 

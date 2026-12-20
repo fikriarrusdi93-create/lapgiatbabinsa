@@ -34,8 +34,8 @@ npm run dev
 
 Buka browser ke `http://localhost:3000`.
 
-### Mode Demo (Tanpa Setup Database)
-Jika file `.env.local` belum diisi kredensial Supabase, aplikasi otomatis berjalan dalam **Mode Demo Lokal** lengkap dengan akun contoh (`Serma HR. Andriyono — Ds. Cimerak`, `Sertu Dadan Permana — Ds. Cijulang`, dan `Admin Koramil / Danramil`) sehingga seluruh alur kerja, cetak PDF, dan ekspor Excel bisa langsung dicoba.
+### Mode Lokal (Tanpa Setup Database)
+Jika file `.env.local` belum diisi kredensial Supabase, aplikasi otomatis berjalan dalam **Mode Lokal** dengan seluruh **16 personel Nominatif Koramil 2502/Cijulang** (1 Admin: **Kapten Inf Dodi Supriadi — NRP `21970197771174`** + 15 Babinsa) terdaftar otomatis di database. Cukup masukkan **NRP** lalu tekan **Masuk**.
 
 ---
 
@@ -43,13 +43,12 @@ Jika file `.env.local` belum diisi kredensial Supabase, aplikasi otomatis berjal
 
 1. Buat proyek gratis di [supabase.com](https://supabase.com).
 2. Buka menu **SQL Editor** di dashboard Supabase, salin seluruh isi file [`supabase/schema.sql`](./supabase/schema.sql), lalu klik **Run**.
-   - Script ini otomatis membuat tabel `profiles`, tabel `activities`, trigger pembuatan profil, aturan keamanan **Row Level Security (RLS)**, serta Storage bucket `dokumentasi`.
-3. (Opsional untuk kemudahan pendaftaran personel) Di menu **Authentication → Providers → Email**, Anda dapat menonaktifkan *Confirm email* agar akun Babinsa baru langsung aktif setelah mendaftar.
-4. Salin `.env.example` menjadi `.env.local`, lalu isi dari **Project Settings → API**:
+   - Script ini otomatis membuat tabel `anggota` (berisi seluruh 16 personel **Nominatif Koramil 2502/Cijulang** termasuk Admin **Kapten Inf Dodi Supriadi — NRP `21970197771174`**), tabel `activities`, aturan **Row Level Security (RLS)** untuk login berbasis NRP, serta Storage bucket `dokumentasi`.
+3. Salin `.env.example` menjadi `.env.local`, lalu isi dari **Project Settings → API**:
    ```env
    NEXT_PUBLIC_SUPABASE_URL=https://xxxxxxxxxxxx.supabase.co
    NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOi...
    ```
-5. Jalankan ulang `npm run dev` (atau deploy ke **Vercel** dan masukkan kedua variabel environment tersebut di pengaturan proyek Vercel).
+4. Jalankan ulang `npm run dev` (atau deploy ke **Vercel** dan masukkan kedua variabel environment tersebut di pengaturan proyek Vercel).
 
-> **Catatan Menjadikan Akun sebagai Admin Koramil:** Saat mendaftar di tab *Daftar Personel*, pilih peran **Admin Koramil**, atau ubah kolom `role` pada tabel `profiles` di Supabase menjadi `'admin'`.
+> **Login Berbasis NRP:** Seluruh anggota Babinsa & Admin cukup memasukkan **NRP** lalu menekan **Masuk**. Admin (`21970197771174` — Kapten Inf Dodi Supriadi) otomatis diarahkan ke **Dashboard Admin** untuk memantau semua Babinsa yang login serta seluruh laporan yang diinput. Pendaftaran anggota baru di luar Nominatif cukup mengisi **Nama**, **NRP**, dan **Desa Tempat Tugas**.

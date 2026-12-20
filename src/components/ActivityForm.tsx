@@ -19,6 +19,7 @@ import {
   KATEGORI_LIST,
   KategoriKegiatan,
   Profile,
+  formatNamaPersonel,
   formatRupiahCurrency,
   getCurrentTimeHHMM,
   getTodayISO,
@@ -123,7 +124,7 @@ export default function ActivityForm({
         file,
         {
           koramil: profile.koramil,
-          namaLengkap: `${profile.pangkat} ${profile.nama}`,
+          namaLengkap: formatNamaPersonel(profile),
           lokasi: lokasiTeks || `${profile.desa}, ${profile.kecamatan}`,
           tanggal,
           waktu: waktuAbsen,
@@ -238,7 +239,7 @@ export default function ActivityForm({
               : "Absen & Input Kegiatan Terintegrasi"}
           </p>
           <h2 className="text-base font-bold mt-0.5">
-            {profile.pangkat} {profile.nama} • {profile.desa}
+            {formatNamaPersonel(profile)} • {profile.desa}
           </h2>
           <p className="text-xs text-army-200 mt-0.5 flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5" />

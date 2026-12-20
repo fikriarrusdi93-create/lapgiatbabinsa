@@ -16,11 +16,11 @@ import {
   UserCheck,
   Search,
   RefreshCw,
-  Mail,
   Phone,
   ClipboardList,
   ExternalLink,
   RotateCcw,
+  LogIn,
 } from "lucide-react";
 import {
   Activity,
@@ -30,14 +30,16 @@ import {
   KATEGORI_LIST,
   Profile,
   VerificationStatus,
+  formatNamaPersonel,
   formatRupiahCurrency,
   formatTanggalIndo,
+  formatWaktuLogin,
   getTodayISO,
 } from "@/types";
 import { StatusBadge } from "./BabinsaHomeView";
 import TniLogo from "./TniLogo";
 
-type AccountFilterMode = "account" | "all" | "nominatif";
+type LoginFilterMode = "all" | "logged_in" | "not_logged_in";
 type PeriodMode = "all" | "today" | "date" | "month";
 
 interface AdminKoramilViewProps {
@@ -74,8 +76,7 @@ export default function AdminKoramilView({
   const reportsSectionRef = useRef<HTMLDivElement | null>(null);
 
   // Filter daftar anggota Babinsa
-  const [accountFilter, setAccountFilter] =
-    useState<AccountFilterMode>("account");
+  const [loginFilter, setLoginFilter] = useState<LoginFilterMode>("all");
   const [memberSearch, setMemberSearch] = useState("");
 
   // Filter daftar laporan harian
@@ -122,21 +123,47 @@ export default function AdminKoramilView({
     return set;
   }, [activities]);
 
-  const isAccountMember = useMemo(() => {
+  const profileMap = useMemo(() => {
+    const map = new Map<string, Profile>();
+    profiles.forEach((p) => {
+      map.set(p.id, p);
+      p.legacy_ids?.forEach((lid) => map.set(lid, p));
+    });
+    return map;
+  }, [profiles]);
+
+  const canonicalOwnerId = useMemo(() => {
+    return (userId: string) => profileMap.get(userId)?.id || userId;
+  }, [profileMap]);
+
+  const hasLoggedIn = useMemo(() => {
     return (p: Profile) =>
-      p.has_account === true ||
-      p.account_source === "account" ||
-      activityUserIds.has(p.id);
+      Boolean(p.last_login_at) ||
+      (p.login_count || 0) > 0 ||
+      activityUserIds.has(p.id) ||
+      Boolean(p.legacy_ids?.some((lid) => activityUserIds.has(lid)));
   }, [activityUserIds]);
 
-  const babinsaWithAccount = useMemo(
-    () => babinsaList.filter((p) => isAccountMember(p)),
-    [babinsaList, isAccountMember]
+  const sortedBabinsaList = useMemo(() => {
+    return [...babinsaList].sort((a, b) => {
+      const aLogged = hasLoggedIn(a);
+      const bLogged = hasLoggedIn(b);
+      if (aLogged !== bLogged) return aLogged ? -1 : 1;
+      if (a.last_login_at && b.last_login_at) {
+        return b.last_login_at.localeCompare(a.last_login_at);
+      }
+      return a.nama.localeCompare(b.nama);
+    });
+  }, [babinsaList, hasLoggedIn]);
+
+  const babinsaLoggedIn = useMemo(
+    () => sortedBabinsaList.filter((p) => hasLoggedIn(p)),
+    [sortedBabinsaList, hasLoggedIn]
   );
 
-  const babinsaNominatifOnly = useMemo(
-    () => babinsaList.filter((p) => !isAccountMember(p)),
-    [babinsaList, isAccountMember]
+  const babinsaNotLoggedIn = useMemo(
+    () => sortedBabinsaList.filter((p) => !hasLoggedIn(p)),
+    [sortedBabinsaList, hasLoggedIn]
   );
 
   const babinsaIdSet = useMemo(() => {
@@ -144,12 +171,6 @@ export default function AdminKoramilView({
     babinsaList.forEach((p) => set.add(p.id));
     return set;
   }, [babinsaList]);
-
-  const profileMap = useMemo(() => {
-    const map = new Map<string, Profile>();
-    profiles.forEach((p) => map.set(p.id, p));
-    return map;
-  }, [profiles]);
 
   // Statistik per Babinsa untuk tampilan daftar anggota
   const statsByBabinsa = useMemo(() => {
@@ -166,7 +187,8 @@ export default function AdminKoramilView({
     >();
 
     activities.forEach((act) => {
-      const current = map.get(act.user_id) || {
+      const ownerId = canonicalOwnerId(act.user_id);
+      const current = map.get(ownerId) || {
         totalCount: 0,
         todayCount: 0,
         pendingCount: 0,
@@ -188,21 +210,22 @@ export default function AdminKoramilView({
           current.todayFirstAct = act;
         }
       }
-      map.set(act.user_id, current);
+      map.set(ownerId, current);
     });
 
     return map;
-  }, [activities, today]);
+  }, [activities, today, canonicalOwnerId]);
 
   const todayAttendedCount = useMemo(() => {
     const attended = new Set<string>();
     activities.forEach((a) => {
-      if (a.tanggal === today && babinsaIdSet.has(a.user_id)) {
-        attended.add(a.user_id);
+      const ownerId = canonicalOwnerId(a.user_id);
+      if (a.tanggal === today && babinsaIdSet.has(ownerId)) {
+        attended.add(ownerId);
       }
     });
     return attended.size;
-  }, [activities, today, babinsaIdSet]);
+  }, [activities, today, babinsaIdSet, canonicalOwnerId]);
 
   const todayActivitiesCount = useMemo(
     () => activities.filter((a) => a.tanggal === today).length,
@@ -214,13 +237,13 @@ export default function AdminKoramilView({
     [activities]
   );
 
-  // Daftar Babinsa setelah filter status akun + pencarian
+  // Daftar Babinsa setelah filter status login + pencarian
   const displayedBabinsaList = useMemo(() => {
-    let base = babinsaList;
-    if (accountFilter === "account") {
-      base = babinsaWithAccount;
-    } else if (accountFilter === "nominatif") {
-      base = babinsaNominatifOnly;
+    let base = sortedBabinsaList;
+    if (loginFilter === "logged_in") {
+      base = babinsaLoggedIn;
+    } else if (loginFilter === "not_logged_in") {
+      base = babinsaNotLoggedIn;
     }
 
     const q = memberSearch.trim().toLowerCase();
@@ -231,16 +254,15 @@ export default function AdminKoramilView({
         b.nama.toLowerCase().includes(q) ||
         b.pangkat.toLowerCase().includes(q) ||
         b.nrp.toLowerCase().includes(q) ||
-        (b.email || "").toLowerCase().includes(q) ||
         (b.ket || "").toLowerCase().includes(q) ||
         (b.desa || "").toLowerCase().includes(q) ||
         (b.kecamatan || "").toLowerCase().includes(q)
     );
   }, [
-    babinsaList,
-    babinsaWithAccount,
-    babinsaNominatifOnly,
-    accountFilter,
+    sortedBabinsaList,
+    babinsaLoggedIn,
+    babinsaNotLoggedIn,
+    loginFilter,
     memberSearch,
   ]);
 
@@ -263,7 +285,12 @@ export default function AdminKoramilView({
   const filteredActivities = useMemo(() => {
     const q = reportSearch.trim().toLowerCase();
     return periodActivities.filter((a) => {
-      if (filterBabinsa !== "all" && a.user_id !== filterBabinsa) return false;
+      if (
+        filterBabinsa !== "all" &&
+        canonicalOwnerId(a.user_id) !== filterBabinsa
+      ) {
+        return false;
+      }
       if (filterKategori !== "all" && a.kategori !== filterKategori)
         return false;
       if (filterStatus !== "all" && a.status_verifikasi !== filterStatus)
@@ -286,6 +313,7 @@ export default function AdminKoramilView({
     filterStatus,
     reportSearch,
     profileMap,
+    canonicalOwnerId,
   ]);
 
   const totalBiayaFiltered = useMemo(
@@ -377,8 +405,8 @@ export default function AdminKoramilView({
               {adminProfile.koramil || DEFAULT_KORAMIL}
             </h2>
             <p className="text-xs text-army-100 mt-0.5">
-              Panel Admin Koramil • Monitoring Akun Babinsa &amp; Laporan Harian
-              • {formatTanggalIndo(today)}
+              Dashboard Admin: <strong>{formatNamaPersonel(adminProfile)}</strong>{" "}
+              (NRP {adminProfile.nrp}) • {formatTanggalIndo(today)}
             </p>
           </div>
         </div>
@@ -410,20 +438,20 @@ export default function AdminKoramilView({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
           <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Babinsa Punya Akun</span>
+            <span>Babinsa Sudah Login</span>
             <UserCheck className="w-4 h-4 text-emerald-700" />
           </div>
           <p className="text-2xl font-bold text-slate-900 mt-1">
-            {babinsaWithAccount.length}
+            {babinsaLoggedIn.length}
             <span className="text-sm font-medium text-slate-400">
               {" "}
               / {babinsaList.length}
             </span>
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            {babinsaNominatifOnly.length > 0
-              ? `${babinsaNominatifOnly.length} belum daftar akun`
-              : "Semua personel aktif"}
+            {babinsaNotLoggedIn.length > 0
+              ? `${babinsaNotLoggedIn.length} belum login`
+              : "Semua Babinsa sudah login"}
           </p>
         </div>
 
@@ -436,7 +464,7 @@ export default function AdminKoramilView({
             {todayAttendedCount}
             <span className="text-sm font-medium text-slate-400">
               {" "}
-              / {babinsaWithAccount.length || babinsaList.length}
+              / {babinsaList.length}
             </span>
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5">
@@ -478,7 +506,7 @@ export default function AdminKoramilView({
       </div>
 
       {/* ================================================================= */}
-      {/* BAGIAN 1: DAFTAR ANGGOTA BABINSA YANG TELAH MEMPUNYAI AKUN        */}
+      {/* BAGIAN 1: DAFTAR ANGGOTA BABINSA & STATUS LOGIN                   */}
       {/* ================================================================= */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-4 border-b border-slate-200 space-y-3">
@@ -486,11 +514,12 @@ export default function AdminKoramilView({
             <div>
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <UserCheck className="w-4 h-4 text-army-800" />
-                Daftar Anggota Babinsa yang Mempunyai Akun
+                Monitoring Anggota Babinsa &amp; Status Login
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Klik <strong>Lihat Laporan Harian</strong> pada salah satu
-                Babinsa untuk langsung memeriksa laporan yang telah diinput.
+                Anggota yang sudah login tampil di urutan teratas. Klik{" "}
+                <strong>Lihat Laporan</strong> untuk memeriksa seluruh laporan
+                yang diinput Babinsa.
               </p>
             </div>
 
@@ -500,51 +529,49 @@ export default function AdminKoramilView({
                 type="text"
                 value={memberSearch}
                 onChange={(e) => setMemberSearch(e.target.value)}
-                placeholder="Cari Nama, NRP, Email, Desa..."
+                placeholder="Cari Nama, Pangkat, NRP, Desa..."
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-army-600 focus:outline-none"
               />
             </div>
           </div>
 
-          {/* Filter Tab Status Akun Babinsa */}
+          {/* Filter Tab Status Login Babinsa */}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setAccountFilter("account")}
+              onClick={() => setLoginFilter("all")}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 ${
-                accountFilter === "account"
-                  ? "bg-army-800 text-white shadow-sm"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-              }`}
-            >
-              <UserCheck className="w-3.5 h-3.5" />
-              Sudah Punya Akun ({babinsaWithAccount.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setAccountFilter("all")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 ${
-                accountFilter === "all"
+                loginFilter === "all"
                   ? "bg-army-800 text-white shadow-sm"
                   : "bg-slate-100 text-slate-600 hover:bg-slate-200"
               }`}
             >
               <Users className="w-3.5 h-3.5" />
-              Semua Anggota ({babinsaList.length})
+              Semua Babinsa ({babinsaList.length})
             </button>
-            {babinsaNominatifOnly.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setAccountFilter("nominatif")}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-                  accountFilter === "nominatif"
-                    ? "bg-army-800 text-white shadow-sm"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                }`}
-              >
-                Belum Daftar Akun ({babinsaNominatifOnly.length})
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setLoginFilter("logged_in")}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 ${
+                loginFilter === "logged_in"
+                  ? "bg-emerald-700 text-white shadow-sm"
+                  : "bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200"
+              }`}
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              Sudah Login ({babinsaLoggedIn.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setLoginFilter("not_logged_in")}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                loginFilter === "not_logged_in"
+                  ? "bg-army-800 text-white shadow-sm"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              Belum Login ({babinsaNotLoggedIn.length})
+            </button>
           </div>
         </div>
 
@@ -556,12 +583,6 @@ export default function AdminKoramilView({
                   <p className="text-sm font-semibold text-slate-700">
                     Belum ada anggota Babinsa yang terdaftar.
                   </p>
-                  <p className="text-xs text-slate-500 max-w-md mx-auto">
-                    Anggota Babinsa dapat mendaftar akun melalui menu{" "}
-                    <strong>Daftar Personel</strong> di halaman masuk, atau
-                    Admin dapat menambahkan nominatif melalui{" "}
-                    <strong>Data Anggota</strong>.
-                  </p>
                   <button
                     type="button"
                     onClick={onOpenMembers}
@@ -571,24 +592,24 @@ export default function AdminKoramilView({
                     Tambah / Upload Excel Anggota
                   </button>
                 </>
-              ) : accountFilter === "account" &&
-                babinsaWithAccount.length === 0 ? (
+              ) : loginFilter === "logged_in" &&
+                babinsaLoggedIn.length === 0 ? (
                 <>
                   <p className="text-sm font-semibold text-slate-700">
-                    Belum ada Babinsa yang membuat akun aktif.
+                    Belum ada Babinsa yang melakukan login.
                   </p>
                   <p className="text-xs text-slate-500 max-w-md mx-auto">
-                    Terdapat <strong>{babinsaNominatifOnly.length}</strong>{" "}
-                    personel di daftar nominatif yang belum mendaftar / masuk ke
-                    akun mereka.
+                    Seluruh <strong>{babinsaList.length}</strong> Babinsa
+                    Nominatif sudah terdaftar otomatis di database dan siap
+                    login menggunakan NRP masing-masing.
                   </p>
                   <button
                     type="button"
-                    onClick={() => setAccountFilter("all")}
+                    onClick={() => setLoginFilter("all")}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-army-800 hover:bg-army-700 text-white text-xs font-bold transition"
                   >
                     <Users className="w-4 h-4" />
-                    Tampilkan Semua Anggota ({babinsaList.length})
+                    Tampilkan Semua Babinsa ({babinsaList.length})
                   </button>
                 </>
               ) : (
@@ -607,7 +628,8 @@ export default function AdminKoramilView({
               const totalCost = stat?.totalBiaya || 0;
               const todayAct = stat?.todayFirstAct || null;
               const lastDate = stat?.lastDate || null;
-              const hasAcc = isAccountMember(babinsa);
+              const loggedIn = hasLoggedIn(babinsa);
+              const lastLoginLabel = formatWaktuLogin(babinsa.last_login_at);
               const isSelected = filterBabinsa === babinsa.id;
 
               return (
@@ -626,17 +648,17 @@ export default function AdminKoramilView({
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <p className="text-sm font-bold text-slate-900">
-                          {babinsa.pangkat ? `${babinsa.pangkat} ` : ""}
-                          {babinsa.nama}
+                          {formatNamaPersonel(babinsa)}
                         </p>
-                        {hasAcc ? (
+                        {loggedIn ? (
                           <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 inline-flex items-center gap-1">
                             <UserCheck className="w-3 h-3" />
-                            Punya Akun
+                            Sudah Login
+                            {lastLoginLabel ? ` • ${lastLoginLabel}` : ""}
                           </span>
                         ) : (
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                            Nominatif (Belum Daftar Akun)
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
+                            Belum Login (Siap NRP)
                           </span>
                         )}
                         {todayAct ? (
@@ -656,19 +678,13 @@ export default function AdminKoramilView({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 mt-1">
-                        <span>
-                          {babinsa.ket ||
-                            `${babinsa.desa}${babinsa.kecamatan ? `, ${babinsa.kecamatan}` : ""}`}
+                        <span className="font-medium text-slate-700">
+                          {babinsa.desa}
+                          {babinsa.kecamatan ? `, ${babinsa.kecamatan}` : ""}
                         </span>
                         <span className="font-mono text-[11px] text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">
                           NRP {babinsa.nrp || "-"}
                         </span>
-                        {babinsa.email && (
-                          <span className="inline-flex items-center gap-1 text-slate-500">
-                            <Mail className="w-3 h-3 text-army-700" />
-                            {babinsa.email}
-                          </span>
-                        )}
                         {babinsa.no_hp && (
                           <span className="inline-flex items-center gap-1 text-slate-500">
                             <Phone className="w-3 h-3 text-army-700" />
@@ -735,7 +751,7 @@ export default function AdminKoramilView({
           <div>
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <ClipboardList className="w-4 h-4 text-army-800" />
-              Laporan Harian yang Telah Diinput ({filteredActivities.length})
+              Semua Laporan yang Diinput Babinsa ({filteredActivities.length})
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               Seluruh absensi, dokumentasi, lokasi GPS, dan rincian biaya harian
@@ -760,11 +776,9 @@ export default function AdminKoramilView({
           <div className="px-3.5 py-2.5 rounded-xl bg-army-50 border border-army-200 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="text-army-900">
               Menampilkan laporan harian milik:{" "}
-              <strong>
-                {selectedBabinsaProfile.pangkat} {selectedBabinsaProfile.nama}
-              </strong>{" "}
+              <strong>{formatNamaPersonel(selectedBabinsaProfile)}</strong>{" "}
               (NRP {selectedBabinsaProfile.nrp} •{" "}
-              {selectedBabinsaProfile.ket || selectedBabinsaProfile.desa})
+              {selectedBabinsaProfile.desa})
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -896,8 +910,7 @@ export default function AdminKoramilView({
               const count = statsByBabinsa.get(b.id)?.totalCount || 0;
               return (
                 <option key={b.id} value={b.id}>
-                  {b.pangkat ? `${b.pangkat} ` : ""}
-                  {b.nama} ({count} laporan)
+                  {formatNamaPersonel(b)} ({count} laporan)
                 </option>
               );
             })}
@@ -981,7 +994,7 @@ export default function AdminKoramilView({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <p className="text-xs font-bold text-army-900">
                             {owner
-                              ? `${owner.pangkat ? `${owner.pangkat} ` : ""}${owner.nama}`
+                              ? formatNamaPersonel(owner)
                               : "Personel Babinsa"}
                           </p>
                           {owner?.nrp && (

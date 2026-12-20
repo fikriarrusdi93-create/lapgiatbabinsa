@@ -18,6 +18,7 @@ import {
   Activity,
   BULAN_INDONESIA,
   Profile,
+  formatNamaPersonel,
   formatRupiahCurrency,
   formatTanggalIndo,
   getTodayISO,
@@ -102,7 +103,7 @@ export default function BabinsaHomeView({
                 )}
               </div>
               <h2 className="text-lg sm:text-xl font-bold">
-                {profile.pangkat} {profile.nama}
+                {formatNamaPersonel(profile)}
               </h2>
               <p className="text-xs sm:text-sm text-army-100 mt-0.5">
                 {profile.ket || `Babinsa ${profile.desa} ${profile.kecamatan}`}{" "}

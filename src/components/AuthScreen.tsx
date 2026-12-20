@@ -1,24 +1,19 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   LogIn,
   UserPlus,
   Cloud,
   Laptop,
-  CheckCircle2,
   AlertCircle,
   Loader2,
   KeyRound,
+  User,
+  MapPin,
   ShieldCheck,
 } from "lucide-react";
-import {
-  DEFAULT_KODIM,
-  DEFAULT_KORAMIL,
-  DEFAULT_TEMPAT_TTD,
-  Profile,
-  UserRole,
-} from "@/types";
+import { DEFAULT_KODIM, DEFAULT_KORAMIL, Profile } from "@/types";
 import { repository } from "@/lib/repository";
 import TniLogo from "./TniLogo";
 
@@ -31,65 +26,55 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [info, setInfo] = useState("");
 
-  // Login NRP (untuk Anggota yang diimpor dari Excel / Tambah Anggota)
+  // Form Masuk (hanya NRP)
   const [nrpLogin, setNrpLogin] = useState("");
 
-  // Form login email (Supabase / akun terdaftar)
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  // Opsi login akun lama (Email & Kata Sandi) tersembunyi secara default agar akun lama tetap bisa masuk
+  const [showLegacyLogin, setShowLegacyLogin] = useState(false);
+  const [legacyEmail, setLegacyEmail] = useState("");
+  const [legacyPassword, setLegacyPassword] = useState("");
 
-  // Form daftar
-  const [role, setRole] = useState<UserRole>("babinsa");
+  // Form Daftar Anggota (cukup Nama, NRP, Desa Tempat Tugas)
   const [nama, setNama] = useState("");
-  const [pangkat, setPangkat] = useState("");
   const [nrp, setNrp] = useState("");
-  const [ket, setKet] = useState("");
   const [desa, setDesa] = useState("");
-  const [kecamatan, setKecamatan] = useState("");
-  const [kodim, setKodim] = useState(DEFAULT_KODIM);
-  const [koramil, setKoramil] = useState(DEFAULT_KORAMIL);
-  const [tempatTtd, setTempatTtd] = useState(DEFAULT_TEMPAT_TTD);
+
+  // Sinkronisasi otomatis data Nominatif Koramil 2502/Cijulang ke database saat halaman dibuka
+  useEffect(() => {
+    void repository.initDatabase();
+  }, []);
 
   async function handleNrpLoginSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-    setInfo("");
     setLoading(true);
     try {
       const profile = await repository.loginWithNrp(nrpLogin);
       onAuthenticated(profile);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal masuk dengan NRP.");
+      setError(
+        err instanceof Error ? err.message : "Gagal masuk menggunakan NRP."
+      );
     } finally {
       setLoading(false);
     }
   }
 
-  async function handleAdminLocalLogin() {
-    setError("");
-    setLoading(true);
-    try {
-      const admin = await repository.loginAsAdminLocal();
-      onAuthenticated(admin);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal masuk Admin.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleEmailLoginSubmit(e: React.FormEvent) {
+  async function handleLegacyEmailLogin(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-    setInfo("");
     setLoading(true);
     try {
-      const profile = await repository.loginWithEmail(email, password);
+      const profile = await repository.loginWithEmail(
+        legacyEmail,
+        legacyPassword
+      );
       onAuthenticated(profile);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal masuk.");
+      setError(
+        err instanceof Error ? err.message : "Gagal masuk dengan akun lama."
+      );
     } finally {
       setLoading(false);
     }
@@ -98,35 +83,18 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   async function handleRegisterSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-    setInfo("");
-    if (password.length < 6) {
-      setError("Kata sandi minimal 6 karakter.");
-      return;
-    }
     setLoading(true);
     try {
       const profile = await repository.register({
-        email,
-        password,
-        role,
         nama,
-        pangkat,
         nrp,
-        ket,
-        desa: desa || ket || "Wilayah Binaan",
-        kecamatan: kecamatan || "Kec. Cijulang",
-        kodim,
-        koramil,
-        tempat_ttd: tempatTtd,
+        desa,
       });
-      if (isCloud) {
-        setInfo(
-          "Akun berhasil dibuat. Jika verifikasi email aktif di Supabase, cek inbox Anda lalu masuk kembali."
-        );
-      }
       onAuthenticated(profile);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal mendaftar.");
+      setError(
+        err instanceof Error ? err.message : "Gagal mendaftarkan anggota."
+      );
     } finally {
       setLoading(false);
     }
@@ -156,18 +124,18 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             {isCloud ? (
               <>
                 <Cloud className="w-3.5 h-3.5 text-emerald-300" />
-                <span>Terhubung ke Supabase Cloud</span>
+                <span>Database Supabase Cloud Aktif</span>
               </>
             ) : (
               <>
                 <Laptop className="w-3.5 h-3.5 text-brass-400" />
-                <span>Penyimpanan Lokal Aktif</span>
+                <span>Database Lokal Aktif</span>
               </>
             )}
           </div>
         </div>
 
-        {/* Kartu Login / Daftar */}
+        {/* Kartu Login / Daftar Anggota */}
         <div className="bg-white/95 backdrop-blur-md rounded-2xl shadow-2xl overflow-hidden border border-white/30">
           <div className="grid grid-cols-2 border-b border-slate-200 bg-slate-50">
             <button
@@ -198,7 +166,7 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               }`}
             >
               <UserPlus className="w-4 h-4" />
-              Daftar Personel
+              Daftar Anggota
             </button>
           </div>
 
@@ -210,296 +178,205 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               </div>
             )}
 
-            {info && (
-              <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{info}</span>
-              </div>
-            )}
-
             {mode === "login" ? (
-              <div className="space-y-5">
-                {!isCloud ? (
-                  <>
-                    {/* Masuk Anggota via NRP */}
-                    <form onSubmit={handleNrpLoginSubmit} className="space-y-3">
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">
-                          Masuk Anggota / Babinsa (Menggunakan NRP)
-                        </label>
-                        <div className="relative">
-                          <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            required
-                            value={nrpLogin}
-                            onChange={(e) => setNrpLogin(e.target.value)}
-                            placeholder="Masukkan NRP Anda"
-                            className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-army-700"
-                          />
-                        </div>
-                        <p className="text-[11px] text-slate-500 mt-1">
-                          Gunakan NRP yang sudah ditambahkan oleh Admin Koramil
-                          melalui form manual atau Upload Excel Nominatif.
-                        </p>
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={loading}
-                        className="w-full py-2.5 px-4 rounded-xl bg-army-800 hover:bg-army-700 text-white font-semibold text-sm flex items-center justify-center gap-2 transition disabled:opacity-60"
-                      >
-                        {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                        Masuk sebagai Anggota
-                      </button>
-                    </form>
-
-                    {/* Divider */}
-                    <div className="relative flex items-center">
-                      <div className="flex-grow border-t border-slate-200" />
-                      <span className="shrink mx-3 text-[11px] font-semibold text-slate-400 uppercase">
-                        Atau Pengelola Satuan
-                      </span>
-                      <div className="flex-grow border-t border-slate-200" />
-                    </div>
-
-                    {/* Masuk Admin Koramil (Tanpa Nama Anggota Tertulis) */}
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={handleAdminLocalLogin}
-                      className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-army-900 to-army-800 hover:from-army-800 hover:to-army-700 text-white font-bold text-sm flex items-center justify-center gap-2.5 border border-brass-500/40 shadow-md transition disabled:opacity-60"
-                    >
-                      <ShieldCheck className="w-5 h-5 text-brass-400" />
-                      <span>Masuk Admin Koramil 2502/Cijulang</span>
-                    </button>
-                  </>
-                ) : (
-                  <form onSubmit={handleEmailLoginSubmit} className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Email Personel
-                      </label>
-                      <input
-                        type="email"
-                        required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="email@satuan.mil.id"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-army-700"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Kata Sandi
-                      </label>
-                      <input
-                        type="password"
-                        required
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="••••••••"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-army-700"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={loading}
-                      className="w-full py-2.5 px-4 rounded-xl bg-army-800 hover:bg-army-700 text-white font-semibold text-sm flex items-center justify-center gap-2 transition disabled:opacity-60"
-                    >
-                      {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                      Masuk ke Aplikasi
-                    </button>
-                  </form>
-                )}
-              </div>
-            ) : (
-              <form onSubmit={handleRegisterSubmit} className="space-y-3">
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setRole("babinsa")}
-                    className={`py-2 px-3 rounded-xl border text-xs font-semibold transition ${
-                      role === "babinsa"
-                        ? "bg-army-800 text-white border-army-800"
-                        : "bg-white text-slate-600 border-slate-300"
-                    }`}
-                  >
-                    Anggota / Babinsa
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRole("admin")}
-                    className={`py-2 px-3 rounded-xl border text-xs font-semibold transition ${
-                      role === "admin"
-                        ? "bg-army-800 text-white border-army-800"
-                        : "bg-white text-slate-600 border-slate-300"
-                    }`}
-                  >
-                    Admin Koramil
-                  </button>
-                </div>
-
+              <div>
+                <form onSubmit={handleNrpLoginSubmit} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    NAMA
+                  <label
+                    htmlFor="nrp-login"
+                    className="block text-xs font-bold text-slate-700 mb-1.5"
+                  >
+                    Nomor NRP
                   </label>
-                  <input
-                    type="text"
-                    required
-                    value={nama}
-                    onChange={(e) => setNama(e.target.value)}
-                    placeholder="Nama lengkap personel"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      PANGKAT/KORP
-                    </label>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
+                      id="nrp-login"
                       type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      autoFocus
                       required
-                      value={pangkat}
-                      onChange={(e) => setPangkat(e.target.value)}
-                      placeholder="Pangkat / Korp"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                      value={nrpLogin}
+                      onChange={(e) => setNrpLogin(e.target.value)}
+                      placeholder="Masukkan NRP Anda"
+                      className="w-full pl-10 pr-3.5 py-3 rounded-xl border border-slate-300 text-sm font-mono tracking-wide focus:outline-none focus:ring-2 focus:ring-army-700"
                     />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      NRP
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={nrp}
-                      onChange={(e) => setNrp(e.target.value)}
-                      placeholder="Nomor NRP"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    KET (Jabatan / Desa Binaan)
-                  </label>
-                  <input
-                    type="text"
-                    value={ket}
-                    onChange={(e) => setKet(e.target.value)}
-                    placeholder="Keterangan jabatan / wilayah binaan"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Desa Binaan
-                    </label>
-                    <input
-                      type="text"
-                      value={desa}
-                      onChange={(e) => setDesa(e.target.value)}
-                      placeholder="Nama Desa"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Kecamatan
-                    </label>
-                    <input
-                      type="text"
-                      value={kecamatan}
-                      onChange={(e) => setKecamatan(e.target.value)}
-                      placeholder="Nama Kecamatan"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Email
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="email@satuan.mil.id"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Kata Sandi
-                    </label>
-                    <input
-                      type="password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Min. 6 karakter"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-2 pt-1">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Satuan Atas (Kodim)
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={kodim}
-                      onChange={(e) => setKodim(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-slate-50"
-                    />
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="col-span-2">
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Satuan (Koramil)
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={koramil}
-                        onChange={(e) => setKoramil(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-slate-50"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Kota TTD
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={tempatTtd}
-                        onChange={(e) => setTempatTtd(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-slate-50"
-                      />
-                    </div>
                   </div>
                 </div>
 
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-2.5 px-4 rounded-xl bg-army-800 hover:bg-army-700 text-white font-semibold text-sm flex items-center justify-center gap-2 transition disabled:opacity-60 mt-2"
+                  className="w-full py-3 px-4 rounded-xl bg-army-800 hover:bg-army-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md transition disabled:opacity-60"
                 >
-                  {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {loading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <LogIn className="w-4 h-4" />
+                  )}
+                  Masuk
+                </button>
+
+                <div className="p-3 rounded-xl bg-army-50 border border-army-200/70 text-[11px] text-army-900 space-y-1">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-army-700 shrink-0" />
+                    Akses Otomatis Nominatif Koramil 2502/Cijulang
+                  </p>
+                  <p className="text-slate-600 leading-relaxed">
+                    Seluruh Anggota Babinsa &amp; Admin Koramil pada data
+                    Nominatif sudah terdaftar otomatis di database. Cukup
+                    masukkan <strong>NRP</strong> lalu tekan{" "}
+                    <strong>Masuk</strong>.
+                  </p>
+                </div>
+
+                <div className="pt-1 text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowLegacyLogin((prev) => !prev);
+                      setError("");
+                    }}
+                    className="text-[11px] font-medium text-slate-500 hover:text-army-800 underline underline-offset-2 transition"
+                  >
+                    {showLegacyLogin
+                      ? "Tutup login akun Email lama"
+                      : "Sudah punya akun lama (Email & Kata Sandi)? Masuk di sini"}
+                  </button>
+                </div>
+              </form>
+
+              {showLegacyLogin && (
+                <form
+                  onSubmit={handleLegacyEmailLogin}
+                  className="mt-4 pt-4 border-t border-slate-200 space-y-3"
+                >
+                  <p className="text-xs font-bold text-slate-700">
+                    Masuk Akun Lama (Data &amp; Laporan Tetap Dipertahankan)
+                  </p>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Email Akun Lama
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={legacyEmail}
+                      onChange={(e) => setLegacyEmail(e.target.value)}
+                      placeholder="email@satuan.mil.id"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-army-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Kata Sandi
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={legacyPassword}
+                      onChange={(e) => setLegacyPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-army-700"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs flex items-center justify-center gap-2 transition disabled:opacity-60"
+                  >
+                    {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    Masuk dengan Akun Lama
+                  </button>
+                </form>
+              )}
+              </div>
+            ) : (
+              <form onSubmit={handleRegisterSubmit} className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="reg-nama"
+                    className="block text-xs font-bold text-slate-700 mb-1"
+                  >
+                    Nama
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="reg-nama"
+                      type="text"
+                      required
+                      value={nama}
+                      onChange={(e) => setNama(e.target.value)}
+                      placeholder="Nama lengkap anggota"
+                      className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-army-700"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="reg-nrp"
+                    className="block text-xs font-bold text-slate-700 mb-1"
+                  >
+                    NRP
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="reg-nrp"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      required
+                      value={nrp}
+                      onChange={(e) => setNrp(e.target.value)}
+                      placeholder="Nomor NRP"
+                      className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-army-700"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="reg-desa"
+                    className="block text-xs font-bold text-slate-700 mb-1"
+                  >
+                    Desa Tempat Tugas
+                  </label>
+                  <div className="relative">
+                    <MapPin className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="reg-desa"
+                      type="text"
+                      required
+                      value={desa}
+                      onChange={(e) => setDesa(e.target.value)}
+                      placeholder="Contoh: Ds. Cimerak"
+                      className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-army-700"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full py-3 px-4 rounded-xl bg-army-800 hover:bg-army-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md transition disabled:opacity-60"
+                >
+                  {loading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <UserPlus className="w-4 h-4" />
+                  )}
                   Daftar &amp; Masuk
                 </button>
+
+                <p className="text-[11px] text-slate-500 text-center leading-relaxed">
+                  Data akan otomatis disimpan di database sebagai informasi akun
+                  login. Selanjutnya cukup masuk menggunakan{" "}
+                  <strong>NRP</strong>.
+                </p>
               </form>
             )}
           </div>

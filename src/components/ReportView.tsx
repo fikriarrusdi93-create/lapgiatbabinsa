@@ -12,6 +12,7 @@ import {
   Activity,
   BULAN_INDONESIA,
   Profile,
+  formatNamaPersonel,
   formatRupiahNumber,
   formatTanggalLaporan,
 } from "@/types";
@@ -51,15 +52,18 @@ export default function ReportView({
     }
     if (initialBabinsaId) {
       setTargetUserId(initialBabinsaId);
-      return;
     }
+  }, [currentProfile.role, currentProfile.id, initialBabinsaId]);
+
+  useEffect(() => {
     if (
+      currentProfile.role === "admin" &&
       babinsaProfiles.length > 0 &&
       !babinsaProfiles.some((b) => b.id === targetUserId)
     ) {
       setTargetUserId(babinsaProfiles[0].id);
     }
-  }, [currentProfile.role, currentProfile.id, initialBabinsaId, babinsaProfiles, targetUserId]);
+  }, [currentProfile.role, babinsaProfiles, targetUserId]);
   const [month, setMonth] = useState<number>(now.getMonth() + 1);
   const [year, setYear] = useState<number>(now.getFullYear());
   const [sectionView, setSectionView] = useState<
@@ -77,12 +81,16 @@ export default function ReportView({
   const monthPrefix = `${year}-${String(month).padStart(2, "0")}`;
 
   const reportActivities = useMemo(() => {
+    const allowedIds = new Set<string>([
+      targetProfile.id,
+      ...(targetProfile.legacy_ids || []),
+    ]);
     return allActivities
       .filter(
-        (a) => a.user_id === targetProfile.id && a.tanggal.startsWith(monthPrefix)
+        (a) => allowedIds.has(a.user_id) && a.tanggal.startsWith(monthPrefix)
       )
       .sort((a, b) => a.tanggal.localeCompare(b.tanggal));
-  }, [allActivities, targetProfile.id, monthPrefix]);
+  }, [allActivities, targetProfile.id, targetProfile.legacy_ids, monthPrefix]);
 
   const grandTotal = useMemo(
     () => reportActivities.reduce((sum, a) => sum + (a.total_biaya || 0), 0),
@@ -90,7 +98,13 @@ export default function ReportView({
   );
 
   const bulanNama = BULAN_INDONESIA[month - 1] || "";
-  const identitasUpper = `${targetProfile.pangkat} ${targetProfile.nama} ${targetProfile.desa} ${targetProfile.kecamatan}`.toUpperCase();
+  const identitasUpper = `${formatNamaPersonel(targetProfile)} ${targetProfile.desa} ${targetProfile.kecamatan}`
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+  const pangkatNrpLine = targetProfile.pangkat
+    ? `${targetProfile.pangkat} NRP ${targetProfile.nrp}`
+    : `NRP ${targetProfile.nrp}`;
 
   async function handleExportExcel() {
     setExportingExcel(true);
@@ -200,7 +214,7 @@ export default function ReportView({
                 ) : (
                   babinsaProfiles.map((b) => (
                     <option key={b.id} value={b.id}>
-                      {b.pangkat} {b.nama} — {b.ket || b.desa}
+                      {formatNamaPersonel(b)} — {b.desa || b.ket}
                     </option>
                   ))
                 )}
@@ -395,9 +409,7 @@ export default function ReportView({
                 <p>Babinsa {targetProfile.desa}</p>
                 <div className="h-16" />
                 <p className="font-bold underline">{targetProfile.nama}</p>
-                <p>
-                  {targetProfile.pangkat} NRP {targetProfile.nrp}
-                </p>
+                <p>{pangkatNrpLine}</p>
               </div>
             </div>
           </div>
@@ -519,9 +531,7 @@ export default function ReportView({
                 <p>Babinsa {targetProfile.desa}</p>
                 <div className="h-16" />
                 <p className="font-bold underline">{targetProfile.nama}</p>
-                <p>
-                  {targetProfile.pangkat} NRP {targetProfile.nrp}
-                </p>
+                <p>{pangkatNrpLine}</p>
               </div>
             </div>
           </div>

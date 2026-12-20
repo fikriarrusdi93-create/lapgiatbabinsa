@@ -23,6 +23,8 @@ import {
   DEFAULT_KODIM,
   DEFAULT_KORAMIL,
   Profile,
+  formatNamaPersonel,
+  formatWaktuLogin,
 } from "@/types";
 import { repository } from "@/lib/repository";
 import {
@@ -50,8 +52,8 @@ export default function MembersView({
 }: MembersViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [search, setSearch] = useState("");
-  const [accountFilter, setAccountFilter] = useState<
-    "all" | "account" | "nominatif"
+  const [loginFilter, setLoginFilter] = useState<
+    "all" | "logged_in" | "not_logged_in"
   >("all");
   const [showManualForm, setShowManualForm] = useState(false);
   const [editingMember, setEditingMember] = useState<Profile | null>(null);
@@ -78,31 +80,37 @@ export default function MembersView({
   );
 
   const reportCountByUser = useMemo(() => {
+    const ownerById = new Map<string, string>();
+    profiles.forEach((p) => {
+      ownerById.set(p.id, p.id);
+      p.legacy_ids?.forEach((lid) => ownerById.set(lid, p.id));
+    });
     const map = new Map<string, number>();
     activities.forEach((a) => {
-      map.set(a.user_id, (map.get(a.user_id) || 0) + 1);
+      const canonicalId = ownerById.get(a.user_id) || a.user_id;
+      map.set(canonicalId, (map.get(canonicalId) || 0) + 1);
     });
     return map;
-  }, [activities]);
+  }, [activities, profiles]);
 
-  const hasAccount = useMemo(() => {
+  const hasLoggedIn = useMemo(() => {
     return (m: Profile) =>
-      m.has_account === true ||
-      m.account_source === "account" ||
+      Boolean(m.last_login_at) ||
+      (m.login_count || 0) > 0 ||
       (reportCountByUser.get(m.id) || 0) > 0;
   }, [reportCountByUser]);
 
-  const membersWithAccountCount = useMemo(
-    () => members.filter((m) => hasAccount(m)).length,
-    [members, hasAccount]
+  const membersLoggedInCount = useMemo(
+    () => members.filter((m) => hasLoggedIn(m)).length,
+    [members, hasLoggedIn]
   );
 
   const filteredMembers = useMemo(() => {
     let base = members;
-    if (accountFilter === "account") {
-      base = members.filter((m) => hasAccount(m));
-    } else if (accountFilter === "nominatif") {
-      base = members.filter((m) => !hasAccount(m));
+    if (loginFilter === "logged_in") {
+      base = members.filter((m) => hasLoggedIn(m));
+    } else if (loginFilter === "not_logged_in") {
+      base = members.filter((m) => !hasLoggedIn(m));
     }
     const q = search.trim().toLowerCase();
     if (!q) return base;
@@ -111,11 +119,10 @@ export default function MembersView({
         m.nama.toLowerCase().includes(q) ||
         m.pangkat.toLowerCase().includes(q) ||
         m.nrp.toLowerCase().includes(q) ||
-        (m.email || "").toLowerCase().includes(q) ||
         (m.ket || "").toLowerCase().includes(q) ||
         (m.desa || "").toLowerCase().includes(q)
     );
-  }, [members, accountFilter, hasAccount, search]);
+  }, [members, loginFilter, hasLoggedIn, search]);
 
   function resetForm() {
     setNama("");
@@ -166,12 +173,12 @@ export default function MembersView({
           nama: nama.trim(),
           pangkat: pangkat.trim(),
           nrp: nrp.replace(/\s+/g, "").trim(),
-          ket: ket.trim(),
+          ket: ket.trim() || (desa.trim() ? `Babinsa ${desa.trim()}` : ""),
           desa: desa.trim() || undefined,
           kecamatan: kecamatan.trim() || undefined,
         });
         setSuccessMsg(
-          `Anggota ${pangkat.trim()} ${nama.trim()} berhasil ditambahkan ke Nominatif Koramil.`
+          `Anggota ${nama.trim()} (NRP ${nrp.replace(/\s+/g, "").trim()}) berhasil ditambahkan dan langsung siap login menggunakan NRP.`
         );
       }
       resetForm();
@@ -241,7 +248,7 @@ export default function MembersView({
   async function handleDelete(member: Profile) {
     if (
       !window.confirm(
-        `Hapus ${member.pangkat} ${member.nama} (NRP ${member.nrp}) dari daftar anggota?`
+        `Hapus ${formatNamaPersonel(member)} (NRP ${member.nrp}) dari daftar anggota?`
       )
     ) {
       return;
@@ -273,9 +280,9 @@ export default function MembersView({
                 {DEFAULT_KORAMIL}
               </h2>
               <p className="text-xs text-army-100 mt-0.5">
-                Nominatif Anggota Personel • Total: {members.length} Anggota •{" "}
+                Nominatif Anggota Babinsa • Total: {members.length} Anggota •{" "}
                 <strong className="text-brass-400">
-                  {membersWithAccountCount} Punya Akun
+                  {membersLoggedInCount} Sudah Login
                 </strong>
               </p>
             </div>
@@ -413,20 +420,6 @@ export default function MembersView({
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                PANGKAT/KORP <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={pangkat}
-                onChange={(e) => setPangkat(e.target.value)}
-                placeholder="Contoh: Serma / Inf, Sertu, Pelda"
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-army-600 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
                 NRP <span className="text-red-500">*</span>
               </label>
               <input
@@ -435,32 +428,46 @@ export default function MembersView({
                 value={nrp}
                 onChange={(e) => setNrp(e.target.value)}
                 placeholder="Nomor Registrasi Pusat"
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-army-600 focus:outline-none"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono focus:ring-2 focus:ring-army-600 focus:outline-none"
               />
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                KET (Jabatan / Desa Binaan)
+                DESA TEMPAT TUGAS <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
-                value={ket}
-                onChange={(e) => setKet(e.target.value)}
-                placeholder="Contoh: Babinsa Ds. Cimerak / Batuud"
+                required
+                value={desa}
+                onChange={(e) => setDesa(e.target.value)}
+                placeholder="Contoh: Ds. Cimerak"
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-army-600 focus:outline-none"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Desa Binaan (Opsional, untuk Kop Laporan)
+                PANGKAT/KORP (Opsional)
               </label>
               <input
                 type="text"
-                value={desa}
-                onChange={(e) => setDesa(e.target.value)}
-                placeholder="Contoh: Ds. Cimerak"
+                value={pangkat}
+                onChange={(e) => setPangkat(e.target.value)}
+                placeholder="Contoh: Serma, Serka, Sertu, Kopka, Koptu"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-army-600 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                KET / Jabatan (Opsional)
+              </label>
+              <input
+                type="text"
+                value={ket}
+                onChange={(e) => setKet(e.target.value)}
+                placeholder="Contoh: Babinsa Cimerak"
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-army-600 focus:outline-none"
               />
             </div>
@@ -473,7 +480,7 @@ export default function MembersView({
                 type="text"
                 value={kecamatan}
                 onChange={(e) => setKecamatan(e.target.value)}
-                placeholder="Contoh: Kec. Cimerak"
+                placeholder="Contoh: Kec. Cimerak / Kec. Cijulang"
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-army-600 focus:outline-none"
               />
             </div>
@@ -604,7 +611,7 @@ export default function MembersView({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari Nama, Pangkat, NRP, Email, Ket..."
+                placeholder="Cari Nama, Pangkat, NRP, Desa..."
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-army-600 focus:outline-none"
               />
             </div>
@@ -613,9 +620,9 @@ export default function MembersView({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setAccountFilter("all")}
+              onClick={() => setLoginFilter("all")}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-                accountFilter === "all"
+                loginFilter === "all"
                   ? "bg-army-800 text-white shadow-sm"
                   : "bg-slate-100 text-slate-600 hover:bg-slate-200"
               }`}
@@ -624,26 +631,26 @@ export default function MembersView({
             </button>
             <button
               type="button"
-              onClick={() => setAccountFilter("account")}
+              onClick={() => setLoginFilter("logged_in")}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1 ${
-                accountFilter === "account"
-                  ? "bg-army-800 text-white shadow-sm"
+                loginFilter === "logged_in"
+                  ? "bg-emerald-700 text-white shadow-sm"
                   : "bg-slate-100 text-slate-600 hover:bg-slate-200"
               }`}
             >
               <UserCheck className="w-3.5 h-3.5" />
-              Sudah Punya Akun ({membersWithAccountCount})
+              Sudah Login ({membersLoggedInCount})
             </button>
             <button
               type="button"
-              onClick={() => setAccountFilter("nominatif")}
+              onClick={() => setLoginFilter("not_logged_in")}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-                accountFilter === "nominatif"
+                loginFilter === "not_logged_in"
                   ? "bg-army-800 text-white shadow-sm"
                   : "bg-slate-100 text-slate-600 hover:bg-slate-200"
               }`}
             >
-              Belum Daftar Akun ({members.length - membersWithAccountCount})
+              Belum Login ({members.length - membersLoggedInCount})
             </button>
           </div>
         </div>
@@ -672,8 +679,8 @@ export default function MembersView({
                     PANGKAT/KORP
                   </th>
                   <th className="px-3 py-3 text-left font-bold">NRP</th>
-                  <th className="px-3 py-3 text-left font-bold">KET</th>
-                  <th className="px-3 py-3 text-left font-bold">STATUS AKUN</th>
+                  <th className="px-3 py-3 text-left font-bold">DESA TUGAS</th>
+                  <th className="px-3 py-3 text-left font-bold">STATUS LOGIN</th>
                   <th className="px-3 py-3 text-center font-bold">
                     LAPORAN HARIAN
                   </th>
@@ -682,7 +689,8 @@ export default function MembersView({
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {filteredMembers.map((m, idx) => {
-                  const memberHasAcc = hasAccount(m);
+                  const memberLoggedIn = hasLoggedIn(m);
+                  const lastLoginText = formatWaktuLogin(m.last_login_at);
                   const reportCount = reportCountByUser.get(m.id) || 0;
                   return (
                     <tr key={m.id} className="hover:bg-army-50/50 transition">
@@ -690,33 +698,33 @@ export default function MembersView({
                         {idx + 1}
                       </td>
                       <td className="px-3 py-2.5 font-semibold text-slate-900">
-                        {m.nama}
+                        {formatNamaPersonel(m)}
                       </td>
                       <td className="px-3 py-2.5 text-slate-700">
-                        {m.pangkat}
+                        {m.pangkat || "-"}
                       </td>
                       <td className="px-3 py-2.5 font-mono text-xs text-slate-800">
                         {m.nrp}
                       </td>
                       <td className="px-3 py-2.5 text-slate-600">
-                        {m.ket || m.desa || "-"}
+                        {m.desa || m.ket || "-"}
                       </td>
                       <td className="px-3 py-2.5">
-                        {memberHasAcc ? (
+                        {memberLoggedIn ? (
                           <div className="space-y-0.5">
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
                               <UserCheck className="w-3 h-3" />
-                              Punya Akun
+                              Sudah Login
                             </span>
-                            {m.email && (
-                              <p className="text-[11px] text-slate-500 truncate max-w-[180px]">
-                                {m.email}
+                            {lastLoginText && (
+                              <p className="text-[11px] text-slate-500">
+                                {lastLoginText}
                               </p>
                             )}
                           </div>
                         ) : (
                           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600">
-                            Belum Daftar Akun
+                            Belum Login (Siap NRP)
                           </span>
                         )}
                       </td>

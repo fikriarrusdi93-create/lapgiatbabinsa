@@ -4,6 +4,7 @@ import {
   Activity,
   BULAN_INDONESIA,
   Profile,
+  formatNamaPersonel,
   formatRupiahNumber,
   formatTanggalLaporan,
 } from "@/types";
@@ -49,7 +50,10 @@ function drawKopAndTitle(
   doc.setFontSize(11);
   doc.text(title, pageWidth / 2, 29, { align: "center" });
 
-  const identitas = `${profile.pangkat} ${profile.nama} ${profile.desa} ${profile.kecamatan}`.toUpperCase();
+  const identitas = `${formatNamaPersonel(profile)} ${profile.desa} ${profile.kecamatan}`
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
   doc.setFontSize(10);
   doc.text(identitas, pageWidth / 2, 34.5, { align: "center" });
 
@@ -85,7 +89,10 @@ function drawSignatureBlock(
   doc.setFont("helvetica", "bold");
   doc.text(profile.nama, centerX, y + 25, { align: "center" });
   doc.setFont("helvetica", "normal");
-  doc.text(`${profile.pangkat} NRP ${profile.nrp}`, centerX, y + 30.5, {
+  const pangkatNrp = profile.pangkat
+    ? `${profile.pangkat} NRP ${profile.nrp}`
+    : `NRP ${profile.nrp}`;
+  doc.text(pangkatNrp, centerX, y + 30.5, {
     align: "center",
   });
 }

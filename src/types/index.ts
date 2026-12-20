@@ -15,6 +15,12 @@ export const DEFAULT_KODIM = "KOMANDO DISTRIK MILITER 0625/PANGANDARAN";
 export const DEFAULT_KORAMIL = "KOMANDO RAYON MILITER 2502/CIJULANG";
 export const DEFAULT_TEMPAT_TTD = "Cijulang";
 
+export const DEFAULT_ADMIN_NRP = "21970197771174";
+export const DEFAULT_ADMIN_NAMA = "Kapten Inf Dodi Supriadi";
+export const DEFAULT_ADMIN_PANGKAT = "Kapten Inf";
+export const DEFAULT_ADMIN_DESA = "Koramil 2502/Cijulang";
+export const DEFAULT_ADMIN_KET = "Danramil / Admin Koramil 2502/Cijulang";
+
 export type AccountSource = "account" | "nominatif";
 
 export interface Profile {
@@ -22,27 +28,30 @@ export interface Profile {
   email: string;
   role: UserRole;
   nama: string;
-  pangkat: string; // PANGKAT/KORP sesuai format Nominatif
+  pangkat: string; // PANGKAT/KORP sesuai format Nominatif (opsional)
   nrp: string;
   ket?: string; // KET sesuai format Nominatif (mis. Babinsa Ds. Cimerak, Batuud, dll.)
   kodim: string;
   koramil: string;
-  desa: string;
+  desa: string; // Desa Tempat Tugas / Desa Binaan
   kecamatan: string;
   tempat_ttd: string;
   no_hp?: string;
   aktif?: boolean;
   has_account?: boolean;
   account_source?: AccountSource;
+  last_login_at?: string | null;
+  login_count?: number;
+  legacy_ids?: string[];
   created_at?: string;
 }
 
 export interface MemberInput {
   nama: string;
-  pangkat: string; // PANGKAT/KORP
   nrp: string;
-  ket: string; // KET
   desa?: string;
+  pangkat?: string; // PANGKAT/KORP (opsional)
+  ket?: string; // KET (opsional)
   kecamatan?: string;
   role?: UserRole;
   no_hp?: string;
@@ -172,4 +181,26 @@ export function getCurrentTimeHHMM(): string {
   const h = String(now.getHours()).padStart(2, "0");
   const m = String(now.getMinutes()).padStart(2, "0");
   return `${h}:${m}`;
+}
+
+export function formatNamaPersonel(
+  person: Pick<Profile, "nama" | "pangkat">
+): string {
+  const nama = (person.nama || "").trim();
+  const pangkat = (person.pangkat || "").trim();
+  if (!pangkat || pangkat === "-") return nama;
+  if (nama.toLowerCase().startsWith(pangkat.toLowerCase())) return nama;
+  return `${pangkat} ${nama}`.trim();
+}
+
+export function formatWaktuLogin(iso?: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const day = date.getDate();
+  const monthShort = (BULAN_INDONESIA[date.getMonth()] || "").slice(0, 3);
+  const year = date.getFullYear();
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${day} ${monthShort} ${year}, ${hh}:${mm} WIB`;
 }
